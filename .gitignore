@@ -1,3 +1,4 @@
+dev-doc/
 target/
 .build/
 *.db

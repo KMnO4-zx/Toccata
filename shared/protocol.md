@@ -157,6 +157,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_at   REAL NOT NULL,
   updated_at   REAL NOT NULL,
   completed_at REAL,
+  is_in_progress INTEGER NOT NULL DEFAULT 0,
   is_pinned    INTEGER NOT NULL DEFAULT 0,
   subtask_order INTEGER
 );
@@ -183,6 +184,9 @@ CREATE INDEX IF NOT EXISTS progress_task ON task_progress(task_id, created_at);
 
 ### 任务状态语义
 
+- `completed_at` 非空表示已完成。其余任务按 `is_in_progress` 区分待办（`0`）和进行中（`1`）。旧库在迁移事务中添加此列，默认值为 `0`。
+- 勾选完成会保留每条记录的 `is_in_progress`。取消勾选会恢复任务和已完成祖先各自原来的状态。菜单中的「恢复为待办」显式清除当前任务的进度标记。
+- 进行中任务保留在未完成组，列表与回顾导出在标题前显示 🔥。选择待办或进行中只设置当前任务的进度标记，重开任务时仍遵循下述祖先恢复规则。
 - 新任务默认 `planned_at = NULL`、`completed_at = NULL`。未指定日期的任务继续保留在收集箱；创建时间不产生“今天到期”的含义。
 - `created_at` 在创建任务时写入，后续编辑、完成或恢复任务不改变它。菜单栏任务行不常驻显示创建时间副行，数据仍完整记录，时间视图使用此字段筛选；子任务有各自的创建时间。
 - `planned_at` 是可选计划日期。任务进入完成回顾的依据是 `completed_at`，与创建时间、计划日期无关。

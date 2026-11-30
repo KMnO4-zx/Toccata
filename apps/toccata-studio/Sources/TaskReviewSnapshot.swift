@@ -62,7 +62,7 @@ struct TaskReviewSnapshot {
         }
         let dateFormatter = Self.formatter("yyyy-MM-dd", calendar: calendar)
         let dateLabel = "\(dateFormatter.string(from: dates.start)) — \(dateFormatter.string(from: dates.end))"
-        let parentTitles = byID.mapValues(\.title)
+        let parentTitles = byID.mapValues(\.displayTitle)
 
         let roots = MenuTaskTree.roots(allTasks: Array(byID.values), matchingTasks: visible)
         let pendingIDs = Set(pending.map(\.id))
@@ -120,7 +120,8 @@ struct TaskReviewSnapshot {
             }
             for task in sectionTasks {
                 let parent = task.parentID.flatMap { parentTitles[$0] }
-                let name = parent.map { "\(inlineText($0)) / \(inlineText(task.title))" } ?? inlineText(task.title)
+                let title = inlineText(task.displayTitle)
+                let name = parent.map { "\(inlineText($0)) / \(title)" } ?? title
                 let metadata: String
                 if let completedAt = task.completedAt {
                     metadata = L10n.tr("完成于 \(timestampFormatter.string(from: completedAt))")

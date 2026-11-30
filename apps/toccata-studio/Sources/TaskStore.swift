@@ -168,6 +168,20 @@ final class TaskStore: ObservableObject {
         }
     }
 
+    @discardableResult
+    func setInProgress(id: String, inProgress: Bool) -> Bool {
+        let timestamp = now()
+        return write { database in
+            guard try database.taskExists(id: id) else { throw TaskStoreError.taskMissing }
+            try database.reopenAncestors(of: id, at: timestamp)
+            let flag = TaskSQLValue.integer(inProgress ? 1 : 0)
+            try database.run("""
+                UPDATE tasks SET is_in_progress = ?, updated_at = ?
+                WHERE id = ? AND is_in_progress != ?
+                """, [flag, .date(timestamp), .text(id), flag])
+        }
+    }
+
     /// Completing a parent completes every unfinished descendant at the same actual time.
     /// Existing descendant completion times remain intact. Reopening a task reopens its
     /// completed ancestors, while leaving its completed descendants unchanged.
@@ -292,6 +306,7 @@ private final class TaskDatabase {
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL,
                     completed_at REAL,
+                    is_in_progress INTEGER NOT NULL DEFAULT 0,
                     is_pinned INTEGER NOT NULL DEFAULT 0,
                     subtask_order INTEGER
                 )
@@ -299,6 +314,9 @@ private final class TaskDatabase {
             // Serialize the schema check and ALTER so repeated opens also migrate safely.
             try transaction {
                 let columns = try query("PRAGMA table_info(tasks)") { self.text($0, 1) }
+                if !columns.contains("is_in_progress") {
+                    try run("ALTER TABLE tasks ADD COLUMN is_in_progress INTEGER NOT NULL DEFAULT 0")
+                }
                 // Legacy priority values are retained on disk but no longer used.
                 // A new pin starts disabled rather than changing old tasks' meaning.
                 if !columns.contains("is_pinned") {
@@ -364,7 +382,8 @@ private final class TaskDatabase {
 
     func snapshot() throws -> [TodoTask] {
         try query("""
-            SELECT id, parent_id, title, details, planned_at, created_at, updated_at, completed_at, is_pinned, subtask_order
+            SELECT id, parent_id, title, details, planned_at, created_at, updated_at, completed_at,
+                   is_pinned, subtask_order, is_in_progress
             FROM tasks ORDER BY created_at ASC, rowid ASC
             """) { statement in
             TodoTask(id: self.text(statement, 0), parentID: self.optionalText(statement, 1),
@@ -374,7 +393,8 @@ private final class TaskDatabase {
                      updatedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 6)),
                      completedAt: self.optionalDate(statement, 7),
                      isPinned: sqlite3_column_int64(statement, 8) != 0,
-                     subtaskOrder: sqlite3_column_type(statement, 9) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(statement, 9)))
+                     subtaskOrder: sqlite3_column_type(statement, 9) == SQLITE_NULL ? nil : Int(sqlite3_column_int64(statement, 9)),
+                     isInProgress: sqlite3_column_int64(statement, 10) != 0)
         }
     }
 

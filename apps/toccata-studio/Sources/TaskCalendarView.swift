@@ -297,14 +297,16 @@ struct TaskCalendarView: View {
             }
             .buttonStyle(.plain)
             .padding(.top, 2)
-            .accessibilityLabel(task.isCompleted ? L10n.tr("将\(task.title)恢复待办") : L10n.tr("完成\(task.title)"))
+            .accessibilityLabel(task.resumeAccessibilityLabel ??
+                (task.isCompleted ? L10n.tr("将\(task.title)恢复待办") : L10n.tr("完成\(task.title)")))
+            .accessibilityValue(task.status.title)
 
             Button {
                 selection = task.id
                 addingTask = false
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(task.title)
+                    Text(task.displayTitle)
                         .font(.system(size: 13, weight: .medium))
                         .strikethrough(task.isCompleted)
                         .foregroundStyle(task.isCompleted ? .secondary : .primary)
@@ -331,7 +333,7 @@ struct TaskCalendarView: View {
                         }
                         .transition(.opacity)
                     } else if !showsDayEvents, !row.node.isContextOnly, displayMode.showsDescriptions {
-                        Text(task.isCompleted ? L10n.tr("已完成 · 未设置计划日期") : L10n.tr("待办 · 未设置计划日期"))
+                        Text(L10n.tr("\(task.status.title) · 未设置计划日期"))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .transition(.opacity)

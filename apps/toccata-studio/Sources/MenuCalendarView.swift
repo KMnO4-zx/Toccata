@@ -99,15 +99,14 @@ struct MenuCalendarView: View {
         let indentation = CGFloat(min(row.depth, 5)) * 18
         let isCollapsed = collapsedTaskIDs.contains(task.id)
         return HStack(alignment: .top, spacing: 7) {
-            TaskMenuCheckbox(isCompleted: task.isCompleted, size: 12) {
-                _ = tasks.setCompleted(id: task.id, completed: !task.isCompleted)
-            }
-            .frame(width: 12, height: 32)
-            .accessibilityLabel("\(task.isCompleted ? L10n.tr("恢复为待办") : L10n.tr("完成"))：\(task.title)")
+            TaskMenuCheckbox(task: task)
+                .frame(width: 12, height: 32)
+                .accessibilityLabel(task.menuCompletionLabel)
+                .accessibilityValue(task.status.title)
 
             Button { presentation.toggleTask(task.id) } label: {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(task.title)
+                    Text(task.displayTitle)
                         .font(.system(size: 12))
                         .strikethrough(task.isCompleted)
                         .foregroundStyle(task.isCompleted ? TaskMenuStyle.secondary : TaskMenuStyle.text)
