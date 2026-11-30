@@ -34,15 +34,19 @@ enum TaskMenuStyle {
 }
 
 struct TaskMenuCheckbox: View {
-    let isCompleted: Bool
+    @EnvironmentObject private var store: TaskStore
+    let task: TodoTask
     var size: CGFloat = 12
-    let action: () -> Void
+    var beforeChange: () -> Void = {}
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: isCompleted ? "checkmark.circle.fill" : "circle")
+        Button {
+            beforeChange()
+            store.setCompleted(id: task.id, completed: !task.isCompleted)
+        } label: {
+            Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle")
                 .font(.system(size: size + 2, weight: .regular))
-                .foregroundStyle(isCompleted ? TaskMenuStyle.completedCheckbox : TaskMenuStyle.pendingCheckbox)
+                .foregroundStyle(task.isCompleted ? TaskMenuStyle.completedCheckbox : TaskMenuStyle.pendingCheckbox)
                 .frame(width: size, height: max(22, size))
                 .contentShape(Rectangle())
         }

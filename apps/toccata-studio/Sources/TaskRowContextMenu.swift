@@ -22,11 +22,7 @@ private struct TaskRowContextMenu: ViewModifier {
                 Button(action: onEdit) {
                     Label(L10n.tr("编辑详情"), systemImage: "square.and.pencil")
                 }
-                Button {
-                    _ = store.setCompleted(id: task.id, completed: !task.isCompleted)
-                } label: {
-                    Label(task.isCompleted ? L10n.tr("恢复为待办") : L10n.tr("标记完成"), systemImage: task.isCompleted ? "arrow.uturn.backward" : "checkmark.circle")
-                }
+                TaskStatusActions(task: task)
                 Button {
                     _ = store.setPinned(id: task.id, pinned: !store.isPinned(id: task.id))
                 } label: {

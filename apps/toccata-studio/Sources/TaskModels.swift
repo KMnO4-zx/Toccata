@@ -1,5 +1,13 @@
 import Foundation
 
+enum TaskStatus: String {
+    case toDo = "待办"
+    case inProgress = "进行中"
+    case completed = "已完成"
+
+    var title: String { L10n.key(rawValue) }
+}
+
 /// Tasks enter the inbox without a plan date. Their review date is the actual completion time.
 struct TodoTask: Identifiable, Equatable {
     let id: String
@@ -10,13 +18,15 @@ struct TodoTask: Identifiable, Equatable {
     let createdAt: Date
     let updatedAt: Date
     let completedAt: Date?
+    /// Retained while completed so reopening restores the previous state.
+    let isMarkedInProgress: Bool
     let isPinned: Bool
     /// Manual order among roots or siblings in the same completion/pin group.
     let subtaskOrder: Int?
 
     init(id: String, parentID: String?, title: String, details: String, plannedDate: Date?,
          createdAt: Date, updatedAt: Date, completedAt: Date?, isPinned: Bool = false,
-         subtaskOrder: Int? = nil) {
+         subtaskOrder: Int? = nil, isInProgress: Bool = false) {
         self.id = id
         self.parentID = parentID
         self.title = title
@@ -25,11 +35,22 @@ struct TodoTask: Identifiable, Equatable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.completedAt = completedAt
+        self.isMarkedInProgress = isInProgress
         self.isPinned = isPinned
         self.subtaskOrder = subtaskOrder
     }
 
     var isCompleted: Bool { completedAt != nil }
+    var status: TaskStatus { isCompleted ? .completed : (isMarkedInProgress ? .inProgress : .toDo) }
+    var displayTitle: String { status == .inProgress ? "🔥 \(title)" : title }
+
+    var resumeAccessibilityLabel: String? {
+        isCompleted && isMarkedInProgress ? L10n.tr("将\(title)恢复为进行中") : nil
+    }
+
+    var menuCompletionLabel: String {
+        resumeAccessibilityLabel ?? "\(isCompleted ? L10n.tr("恢复为待办") : L10n.tr("完成"))：\(title)"
+    }
 }
 
 enum TaskReviewPeriod: String, CaseIterable, Identifiable {

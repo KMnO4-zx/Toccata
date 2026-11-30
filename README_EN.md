@@ -35,6 +35,7 @@ The name comes from [toccata](https://www.dictionary.com/browse/toccata), a piec
 ## To-Do Management
 
 - **Capture on the fly**: open the menu bar window to add or edit tasks, with completed and pending items in view.
+- Right-click a task or subtask, or open its details, and select **In Progress** to show 🔥 beside its title. Select it again to return the task to pending, or click the circle to complete it.
 - **Organize at your pace**: break tasks into subtasks in the main window, write details in Markdown, set dates, and browse the task calendar.
 - **Sort and pin**: reorder or pin whole task groups in the main window and menu bar, with subtasks following their parent. Sort by creation time, name, or planned date.
 - **Completion motion**: completing a task slides the whole group into the completed section and drops its pin; respects Reduce Motion.

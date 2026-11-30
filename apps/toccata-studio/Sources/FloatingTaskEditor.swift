@@ -130,11 +130,11 @@ private struct FloatingTaskEditorContent: View {
 
     private var topBar: some View {
         HStack(spacing: 12) {
-            TaskMenuCheckbox(isCompleted: task.isCompleted, size: 14) {
-                saveDraft()
-                _ = store.setCompleted(id: task.id, completed: !task.isCompleted)
-            }
-            .accessibilityLabel(task.isCompleted ? L10n.tr("恢复任务") : L10n.tr("完成任务"))
+            TaskMenuCheckbox(task: task, size: 14, beforeChange: saveDraft)
+                .accessibilityLabel(task.isCompleted ? L10n.tr("恢复任务") : L10n.tr("完成任务"))
+            TaskProgressToggle(task: task) { saveDraft() }
+                .toggleStyle(.button)
+                .controlSize(.small)
             Rectangle().fill(TaskMenuStyle.muted).frame(width: 0.5, height: 16)
             Button {
                 dateChoice = draft.plannedDate
@@ -206,7 +206,7 @@ private struct FloatingTaskEditorContent: View {
                 saveDraft()
                 presentation.selectTask(parentID)
             } label: {
-                Label(parent.title, systemImage: "chevron.left")
+                Label(parent.displayTitle, systemImage: "chevron.left")
                     .font(.system(size: 11))
                     .foregroundStyle(TaskMenuStyle.secondary)
                     .lineLimit(1)
@@ -276,15 +276,13 @@ private struct FloatingTaskEditorContent: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(children) { child in
                 HStack(alignment: .firstTextBaseline, spacing: 9) {
-                    TaskMenuCheckbox(isCompleted: child.isCompleted, size: 12) {
-                        _ = store.setCompleted(id: child.id, completed: !child.isCompleted)
-                    }
-                    .accessibilityLabel(child.isCompleted ? L10n.tr("恢复子任务：\(child.title)") : L10n.tr("完成子任务：\(child.title)"))
+                    TaskMenuCheckbox(task: child)
+                        .accessibilityLabel(child.isCompleted ? L10n.tr("恢复子任务：\(child.title)") : L10n.tr("完成子任务：\(child.title)"))
                     Button {
                         saveDraft()
                         presentation.selectTask(child.id)
                     } label: {
-                        Text(child.title)
+                        Text(child.displayTitle)
                             .font(.system(size: 12))
                             .foregroundStyle(child.isCompleted ? TaskMenuStyle.secondary : TaskMenuStyle.text)
                             .fixedSize(horizontal: false, vertical: true)
@@ -293,6 +291,7 @@ private struct FloatingTaskEditorContent: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(L10n.tr("编辑子任务：\(child.title)"))
+                    .accessibilityValue(child.status.title)
                     if !child.details.isEmpty {
                         Image(systemName: "text.alignleft")
                             .font(.system(size: 10))

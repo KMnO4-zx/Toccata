@@ -124,7 +124,7 @@ struct TaskDetailView: View {
                     saveDraft(preservingValidTitle: true)
                     onSelect(parentID)
                 } label: {
-                    Label(parent.title, systemImage: "chevron.left")
+                    Label(parent.displayTitle, systemImage: "chevron.left")
                         .lineLimit(1)
                 }
                 .buttonStyle(.plain)
@@ -174,16 +174,31 @@ struct TaskDetailView: View {
     }
 
     private var taskHeading: some View {
-        VStack(alignment: .leading, spacing: 15) {
+        let inProgress = task.status == .inProgress
+        let reopenTitle = task.isMarkedInProgress ? L10n.tr("已完成 · 点击恢复进行中") : L10n.tr("已完成 · 点击恢复待办")
+        let progressAction = task.isMarkedInProgress ? L10n.tr("恢复为待办") : L10n.tr("标记进行中")
+        return VStack(alignment: .leading, spacing: 15) {
             HStack(spacing: 7) {
                 Button {
                     saveDraft(preservingValidTitle: true)
                     _ = store.setCompleted(id: task.id, completed: !task.isCompleted)
                 } label: {
-                    Label(task.isCompleted ? L10n.tr("已完成 · 点击恢复待办") : L10n.tr("标记完成"), systemImage: task.isCompleted ? "checkmark.circle.fill" : "circle")
+                    Label(task.isCompleted ? reopenTitle : L10n.tr("标记完成"), systemImage: task.isCompleted ? "checkmark.circle.fill" : "circle")
                 }
-                .buttonStyle(.borderless)
                 .foregroundStyle(task.isCompleted ? Color.accentColor : Color.secondary)
+                Text(verbatim: "|")
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+                Button {
+                    saveDraft(preservingValidTitle: true)
+                    store.setInProgress(id: task.id, inProgress: !task.isMarkedInProgress)
+                } label: {
+                    Label(inProgress ? task.status.title : progressAction,
+                          systemImage: inProgress ? "circle.lefthalf.filled" : "circle")
+                }
+                .foregroundStyle(inProgress ? Color.accentColor : Color.secondary)
+                .help(progressAction)
+                .accessibilityAddTraits(inProgress ? .isSelected : [])
                 if let completedAt = task.completedAt {
                     Spacer(minLength: 0)
                     Text(completedAt.formatted(.dateTime.month().day().hour().minute().locale(L10n.locale)))
@@ -191,6 +206,7 @@ struct TaskDetailView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .buttonStyle(.borderless)
             .font(.system(size: 12))
 
             TextField(L10n.tr("任务名称"), text: $draft.title, axis: .vertical)
@@ -265,7 +281,7 @@ struct TaskDetailView: View {
                                 onSelect(child.id)
                             } label: {
                                 VStack(alignment: .leading, spacing: 5) {
-                                    Text(child.title)
+                                    Text(child.displayTitle)
                                         .strikethrough(child.isCompleted)
                                         .foregroundStyle(child.isCompleted ? .secondary : .primary)
                                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -285,6 +301,7 @@ struct TaskDetailView: View {
                         .font(.system(size: 13))
                         .padding(.vertical, 10)
                         .padding(.horizontal, 11)
+                        .contextMenu { TaskStatusActions(task: child) }
                         .subtaskReordering(task: child)
                         if child.id != children.last?.id { Divider().padding(.leading, 35) }
                     }

@@ -24,10 +24,12 @@ struct WorkspaceTaskRow: View {
                     .frame(width: 22, height: 22)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(task.isCompleted ? L10n.tr("将\(task.title)恢复为待办") : L10n.tr("完成\(task.title)"))
+            .accessibilityLabel(task.resumeAccessibilityLabel ??
+                (task.isCompleted ? L10n.tr("将\(task.title)恢复为待办") : L10n.tr("完成\(task.title)")))
+            .accessibilityValue(task.status.title)
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(task.title)
+                Text(task.displayTitle)
                     .font(.system(size: depth == 0 ? 14 : 13, weight: depth == 0 ? .medium : .regular))
                     .foregroundStyle(task.isCompleted ? .secondary : .primary)
                     .strikethrough(task.isCompleted, color: .secondary.opacity(0.5))

@@ -248,15 +248,13 @@ struct QuickCaptureView: View {
         let isExpanded = presentation.expandedTaskIDs.contains(task.id)
         let isHighlighted = presentation.selectedTaskID == task.id || hoveredTaskID == task.id
         return HStack(spacing: 7) {
-            TaskMenuCheckbox(isCompleted: task.isCompleted, size: 12) {
-                _ = tasks.setCompleted(id: task.id, completed: !task.isCompleted)
-            }
-            .frame(width: 12, height: 32)
-            .accessibilityLabel("\(task.isCompleted ? L10n.tr("恢复为待办") : L10n.tr("完成"))：\(task.title)")
+            TaskMenuCheckbox(task: task)
+                .frame(width: 12, height: 32)
+                .accessibilityLabel(task.menuCompletionLabel)
 
             Button { toggleTask(task.id) } label: {
                 HStack(spacing: 6) {
-                    Text(task.title)
+                    Text(task.displayTitle)
                         .font(.system(size: 13))
                         .foregroundStyle(task.isCompleted ? TaskMenuStyle.secondary : TaskMenuStyle.text)
                         .lineLimit(1)
@@ -269,6 +267,7 @@ struct QuickCaptureView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(L10n.tr("编辑任务：\(task.title)"))
+            .accessibilityValue(task.status.title)
             .accessibilityIdentifier("menu-task-\(task.id)")
             SubtaskDragHandle(task: task)
         }
@@ -382,10 +381,7 @@ struct QuickCaptureView: View {
                 Label(L10n.tr("添加子任务"), systemImage: "plus")
             }
         }
-        Button { _ = tasks.setCompleted(id: task.id, completed: !task.isCompleted) } label: {
-            Label(task.isCompleted ? L10n.tr("恢复为待办") : L10n.tr("标记完成"),
-                  systemImage: task.isCompleted ? "arrow.uturn.backward" : "checkmark.circle")
-        }
+        TaskStatusActions(task: task)
         Button {
             _ = tasks.setPinned(id: task.id, pinned: !tasks.isPinned(id: task.id))
         } label: {
