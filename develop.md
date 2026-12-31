@@ -199,13 +199,15 @@ SQLite 使用 WAL 模式。任务库与键盘库相互独立，统计缓存不�
 | Kimi Code | `~/.kimi-code/sessions/` 和旧目录 `~/.kimi/sessions/` 下的 `wire.jsonl` | `KIMI_CODE_HOME` 和 `KIMI_SHARE_DIR` 分别指定两个目录的上级目录 |
 | ZCode | 只读 `~/.zcode/cli/db/db.sqlite`，用量表与旧助手消息按调用去重 | 固定路径 |
 
-会话文件可能含对话正文。Studio 在本机解析，不转发模型请求，也不依赖网关。缓存保存文件状态、用于去重的散列、时间和计数等衍生数据，不保存正文或密钥。在“通用配置”中关闭某个工具后，Studio 停止读取并清理该工具的缓存，保留原始会话。
+会话文件可能含对话正文。Studio 在本机解析，不转发模型请求，也不依赖网关。缓存保存文件状态、用于去重的散列、模型名、时间和计数，不保存正文或密钥。在“通用配置”中关闭某个工具后，Studio 停止读取并清理该工具的缓存，保留原始会话。
 
-Studio 只统计有用量记录的模型调用，并在每个工具内去重。一次提问可能触发多次调用，缺失的历史记录无法补算，结果可能与供应商账单不同。各工具的读取器将输入统一为未缓存输入，输出包含工具报告的推理用量。趋势、峰值、合计和工具占比都按未缓存输入、输出、缓存读取、缓存写入四项之和计算，每项只计一次。
+Studio 只统计有用量记录的模型调用，并在每个工具内去重。一次提问可能触发多次调用，缺失的历史记录无法补算，结果可能与供应商账单不同。各工具的读取器将输入统一为未缓存输入，输出包含工具报告的推理用量。趋势、峰值、合计、模型占比和工具占比都按未缓存输入、输出、缓存读取、缓存写入四项之和计算，每项只计一次。
 
-占比条的分母是所选时段内全部工具的总 Token，零用量工具不占位置。切换工具只筛选上方的 AI 趋势和明细。全机按键沿用“键盘与应用”页的去重口径，无法据此把按键归属到某次调用。
+工具占比的分母是所选时段内全部工具的总 Token，零用量工具不占位置。切换工具会筛选 AI 趋势、明细和模型占比。全机按键沿用“键盘与应用”页的去重口径，无法据此把按键归属到某次调用。
 
-单日趋势默认每 15 分钟一柱，可选每 5 分钟或每小时。2 到 7 个自然日默认按小时显示，可选每 3 小时或按天。更长时段按天显示。两行共用时间边界，每天从本地零点重新分段。按键次数由去重后的按下事件按 5 分钟汇总，缺少该字段的旧日缓存首次读取时按日重建。AI 用量按去重后的调用时间在内存中汇总到 5 分钟，切换粒度时复用当前快照。
+单日趋势默认每 15 分钟一柱，可选每 5 分钟或每小时。2 到 7 个自然日默认按小时显示，可选每 3 小时或按天。更长时段按天显示。两行共用时间边界，每天从本地零点重新分段。按键次数由去重后的按下事件按 5 分钟汇总，缺少该字段的旧日缓存首次读取时按日重建。AI 用量按去重后的调用时间和模型在内存中汇总到 5 分钟，切换粒度时复用当前快照。
+
+模型占比以当前筛选后的总 Token 为分母，跨工具合并完全同名的模型。缺失或无效的模型标识归入“未标明模型”。升级后首次刷新会重新读取已授权的旧缓存对应的源文件，期间仍可查看已缓存的用量。点击色块或图例可切换单个模型名的模糊状态。本机偏好设置只记录选中名称的散列。此操作仅遮挡界面文字，统计缓存仍保留模型名。
 
 ## 按键次数与活跃时间计算
 
@@ -293,7 +295,7 @@ Fn（键码 `63`）的实际按住区间单独合并、裁剪和汇总，**不�
 | 活跃统计、排行与缓存 | `ActivityModels.swift`、`ActivityRepository.swift`、`StatsRepository.swift`、`DailyStatisticsCache.swift` |
 | 键盘与应用、活跃时间线与日历 | `ActivityView.swift`、`AppUsageDistributionView.swift`、`ActivityTimelineView.swift`、`CalendarHeatmapView.swift` |
 | AI 活动授权、本机用量读取与缓存 | `AIConsentView.swift`、`AIActivityStore.swift`、`AIUsageIndex.swift`、`AIMessageReader.swift`、`AICodexReader.swift`、`AIOpenCodeReader.swift`、`AIKimiReader.swift`、`AIZCodeReader.swift` |
-| AI 活动趋势、总 Token 与工具占比 | `AIUsage.swift`、`AIActivitySeries.swift`、`AIActivityView.swift`、`AIComparisonView.swift`、`AITrendPlot.swift`、`AIToolDistributionView.swift` |
+| AI 活动趋势、总 Token、模型与工具占比 | `AIUsage.swift`、`AIActivitySeries.swift`、`AIActivityView.swift`、`AIComparisonView.swift`、`AITrendPlot.swift`、`AIModelDistributionView.swift`、`AIToolDistributionView.swift` |
 | 键盘热力图与实时反馈 | `KeyboardLayout.swift`、`KeyboardHeatmapView.swift`、`LiveKeyboardHeatmapView.swift`、`LiveKeyboardFeedback.swift` |
 | 分享图片 | `ActivityShareSnapshot.swift`、`ActivityShareCard.swift`、`ActivitySharePopover.swift` |
 | 语言、外观与动画 | `LanguageSettings.swift`、`AppearanceSettings.swift`、`WorkspaceMotion.swift` |

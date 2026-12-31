@@ -23,6 +23,20 @@ final class AIMessageReaderTests: XCTestCase {
         XCTAssertEqual([row.input, row.output, row.cacheRead, row.cacheWrite], [7, 15, 54, 8])
     }
 
+    func testClaudeModelFollowsRequestAcrossBlocksWithoutLeakingIntoOtherCalls() throws {
+        let rows = try parse(#"""
+        {"type":"assistant","timestamp":1000,"message":{"id":"a","usage":{"output_tokens":1}}}
+        {"type":"assistant","timestamp":1100,"requestId":"one","message":{"id":"a","model":"claude-sonnet","usage":{"output_tokens":1}}}
+        {"type":"assistant","timestamp":1200,"requestId":"one","message":{"id":"a","usage":{"output_tokens":7}}}
+        {"type":"assistant","timestamp":1300,"requestId":"two","message":{"id":"a","model":"claude-opus","usage":{"output_tokens":2}}}
+        {"type":"assistant","timestamp":1400,"message":{"id":"b","content":[{"model":"untrusted"}],"usage":{"output_tokens":4}}}
+        {"type":"assistant","timestamp":1500,"message":{"id":"c","model":{"unexpected":true},"usage":{"output_tokens":5}}}
+        """#, with: AIMessageReader.claude)
+        XCTAssertEqual(rows.map(\.model), ["claude-sonnet", "claude-opus", nil, nil])
+        XCTAssertEqual(rows.map(\.output), [7, 2, 4, 5])
+        XCTAssertEqual(rows.map(\.timeMs), [1200, 1300, 1400, 1500])
+    }
+
     func testClaudeIncludesSubagentsAndRespectsExplicitRequestIdentity() throws {
         let rows = try parse(#"""
         {"type":"assistant","timestamp":1000,"requestId":"first","message":{"id":"shared","usage":{"input_tokens":9,"output_tokens":4}}}

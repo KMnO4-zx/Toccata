@@ -65,7 +65,7 @@ final class AIUsageIndexTests: XCTestCase {
             try Data(unrelated.utf8).write(to: folder.appendingPathComponent("context.jsonl"))
         }
         let usage = try await index.refresh(.kimiCode)
-        XCTAssertEqual(usage.fiveMinuteBuckets, [900_000: AIUsage(calls: 1, input: 9, output: 4)])
+        XCTAssertEqual(usage.fiveMinuteBuckets, [900_000: [.unknown: AIUsage(calls: 1, input: 9, output: 4)]])
     }
 
     func testZCodeRefreshSeesUncheckpointedUpdates() async throws {
@@ -85,10 +85,64 @@ final class AIUsageIndexTests: XCTestCase {
             """
         XCTAssertEqual(sqlite3_exec(db, setup, nil, nil, nil), SQLITE_OK)
         let first = try await index.refresh(.zCode)
-        XCTAssertEqual(first.fiveMinuteBuckets[900_000]?.output, 1)
+        XCTAssertEqual(first.fiveMinuteBuckets[900_000]?[.unknown]?.output, 1)
         XCTAssertEqual(sqlite3_exec(db, "UPDATE model_usage SET output_tokens=12", nil, nil, nil), SQLITE_OK)
         let second = try await index.refresh(.zCode)
-        XCTAssertEqual(second.fiveMinuteBuckets[900_000], AIUsage(calls: 1, input: 23, output: 12))
+        XCTAssertEqual(second.fiveMinuteBuckets[900_000]?[.unknown], AIUsage(calls: 1, input: 23, output: 12))
+    }
+
+    func testLegacyCacheKeepsTotalsAndBackfillsModelsForUnchangedFiles() async throws {
+        let home = try temporaryHome()
+        let locations = AISourceLocations(home: home, environment: [:])
+        let root = try XCTUnwrap(locations.roots(.claude).first)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let row = #"{"type":"assistant","timestamp":901000,"message":{"id":"one","model":"claude-sample","usage":{"input_tokens":10,"output_tokens":7,"cache_read_input_tokens":28,"cache_creation_input_tokens":3}}}"#
+        try Data(row.utf8).write(to: root.appendingPathComponent("session.jsonl"))
+        let cache = home.appendingPathComponent("cache")
+        let index = AIUsageIndex(locations: locations, directory: cache)
+        let first = try await index.refresh(.claude)
+        let usage = AIUsage(calls: 1, input: 10, output: 7, cacheRead: 28, cacheWrite: 3)
+        XCTAssertEqual(first.fiveMinuteBuckets, [900_000: [.named("claude-sample"): usage]])
+
+        // Recreate the previous on-disk format without touching the source or its stamp.
+        typealias Fields = [String: Any]
+        let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil).first)
+        let decoded = try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil)
+        var plist = try XCTUnwrap(decoded as? Fields)
+        let files = try XCTUnwrap(plist["files"] as? [String: Fields])
+        plist["files"] = try files.mapValues { original in
+            var entry = original
+            entry.removeValue(forKey: "includesModelMetadata")
+            let calls = try XCTUnwrap(entry["calls"] as? [Fields])
+            entry["calls"] = calls.map { $0.filter { $0.key != "model" } }
+            return entry
+        }
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: file)
+
+        let migrating = AIUsageIndex(locations: locations, directory: cache)
+        let legacy = await migrating.cached(.claude)
+        XCTAssertEqual(legacy?.fiveMinuteBuckets, [900_000: [.unknown: usage]])
+        let migrated = try await migrating.refresh(.claude)
+        XCTAssertEqual(migrated.fiveMinuteBuckets, first.fiveMinuteBuckets)
+        let restarted = AIUsageIndex(locations: locations, directory: cache)
+        let restored = await restarted.cached(.claude)
+        XCTAssertEqual(restored?.fiveMinuteBuckets, first.fiveMinuteBuckets)
+        let unchanged = try await restarted.refresh(.claude)
+        XCTAssertEqual(unchanged, restored)
+    }
+
+    func testIdenticalMirroredCallsPreferKnownModelWithoutDoubleCounting() async throws {
+        let home = try temporaryHome()
+        let locations = AISourceLocations(home: home, environment: [:])
+        let root = try XCTUnwrap(locations.roots(.claude).first)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let row = #"{"type":"assistant","timestamp":901000,"message":{"id":"same","model":"claude-sample","usage":{"output_tokens":13}}}"#
+        let copy = row.replacingOccurrences(of: #""model":"claude-sample","#, with: "")
+        try Data(row.utf8).write(to: root.appendingPathComponent("original.jsonl"))
+        try Data(copy.utf8).write(to: root.appendingPathComponent("copy.jsonl"))
+        let index = AIUsageIndex(locations: locations, directory: home.appendingPathComponent("cache"))
+        let result = try await index.refresh(.claude)
+        XCTAssertEqual(result.fiveMinuteBuckets, [900_000: [.named("claude-sample"): AIUsage(calls: 1, output: 13)]])
     }
 
     func testReconciliationCachePrivacyAndRevocation() async throws {
@@ -103,7 +157,7 @@ final class AIUsageIndexTests: XCTestCase {
         let record = #"{"type":"token_usage_record","timestamp":"1970-01-01T00:15:01Z","payload":{"response_id":"private-id","usage":{"input_tokens":25,"cached_input_tokens":5,"output_tokens":7},"text":"private-body"}}"#
         for file in files { try Data(record.utf8).write(to: file) }
         let first = try await index.refresh(.codex)
-        XCTAssertEqual(first.fiveMinuteBuckets, [900_000: AIUsage(calls: 1, input: 20, output: 7, cacheRead: 5)])
+        XCTAssertEqual(first.fiveMinuteBuckets, [900_000: [.unknown: AIUsage(calls: 1, input: 20, output: 7, cacheRead: 5)]])
         XCTAssertFalse(first.cacheFailure)
         let again = try await index.refresh(.codex)
         XCTAssertEqual(again, first)
@@ -121,7 +175,7 @@ final class AIUsageIndexTests: XCTestCase {
             .replacingOccurrences(of: #""output_tokens":7"#, with: #""output_tokens":79"#)
         try Data(revision.utf8).write(to: files[0], options: .atomic)
         let updated = try await restarted.refresh(.codex)
-        XCTAssertEqual(updated.fiveMinuteBuckets, [1_800_000: AIUsage(calls: 1, input: 20, output: 79, cacheRead: 5)])
+        XCTAssertEqual(updated.fiveMinuteBuckets, [1_800_000: [.unknown: AIUsage(calls: 1, input: 20, output: 79, cacheRead: 5)]])
         try FileManager.default.removeItem(at: files[0])
         let remaining = try await restarted.refresh(.codex)
         XCTAssertEqual(remaining.fiveMinuteBuckets, first.fiveMinuteBuckets)

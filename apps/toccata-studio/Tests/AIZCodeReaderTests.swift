@@ -50,6 +50,26 @@ final class AIZCodeReaderTests: XCTestCase {
         ])
     }
 
+    func testRequestModelsTakePriorityOverLinkedMessageModelsWithoutDoubleCounting() throws {
+        let url = try database(requests + messages + """
+            ALTER TABLE model_usage ADD COLUMN model_id TEXT;
+            ALTER TABLE model_usage ADD COLUMN model TEXT;
+            INSERT INTO model_usage(id,assistant_message_id,started_at,input_tokens,output_tokens,model_id,model) VALUES
+                ('a','one',10,12,3,'actual','secondary'),
+                ('b','two',20,12,4,'  ',NULL),
+                ('c','broken',30,12,5,NULL,NULL),
+                ('d',NULL,40,12,6,NULL,'plain');
+            INSERT INTO message VALUES
+                ('one',10,'{"role":"assistant","modelID":"alias","tokens":{"input":12,"output":3}}'),
+                ('two',20,'{"role":"assistant","modelID":"linked","tokens":{"input":12,"output":4}}'),
+                ('broken',30,'{'),
+                ('legacy',50,'{"role":"assistant","model":{"id":"old"},"tokens":{"input":12,"output":7}}');
+            """)
+        let rows = try AIZCodeReader.database(url).sorted { $0.timeMs < $1.timeMs }
+        XCTAssertEqual(rows.map(\.model), ["actual", "linked", nil, "plain", "old"])
+        XCTAssertEqual(rows.map(\.output), [3, 4, 5, 6, 7])
+    }
+
     func testUnlinkedRequestsKeepOnlyEarlierHistoryAcrossBatches() throws {
         let url = try database(messages + """
             CREATE TABLE model_usage(id TEXT PRIMARY KEY, started_at INTEGER, input_tokens INTEGER, output_tokens INTEGER);

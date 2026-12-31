@@ -15,6 +15,11 @@ enum AIHarness: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum AIModel: Hashable, Comparable, Sendable {
+    case named(String)
+    case unknown
+}
+
 /// The shared unit is a model call. Input excludes reads and writes, output includes reasoning.
 /// Readers return a transient identity. The index hashes it before writing anything to disk.
 struct AIUsageRecord: Codable, Equatable, Sendable {
@@ -24,14 +29,29 @@ struct AIUsageRecord: Codable, Equatable, Sendable {
     let output: Int
     let cacheRead: Int
     let cacheWrite: Int
+    let model: String?
 
-    init(id: String, timeMs: Int64, input: Int, output: Int, cacheRead: Int = 0, cacheWrite: Int = 0) {
+    init(id: String, timeMs: Int64, input: Int, output: Int, cacheRead: Int = 0, cacheWrite: Int = 0,
+         model: String? = nil) {
         self.id = id
         self.timeMs = timeMs
         self.input = input
         self.output = output
         self.cacheRead = cacheRead
         self.cacheWrite = cacheWrite
+        self.model = Self.normalizedModel(model)
+    }
+
+    // Model fields come from third-party logs. Keep short identifiers, never URLs,
+    // paths or free-form payloads. Invalid metadata must not discard the usage.
+    private static let modelCharacters = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: " ._:+/@-()[]"))
+    static func normalizedModel(_ value: String?) -> String? {
+        guard let name = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, name.utf8.count <= 160, !name.hasPrefix("/"),
+              !name.contains("://"), !name.contains(".."), !name.lowercased().hasPrefix("sk-"),
+              name.rangeOfCharacter(from: modelCharacters.inverted) == nil,
+              !["unknown", "null", "undefined", "n/a"].contains(name.lowercased()) else { return nil }
+        return name
     }
 }
 

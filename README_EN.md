@@ -74,9 +74,12 @@ Single-day charts default to 15-minute intervals. Use the interval picker beside
 
 The summary below the chart shows totals for the selected period. Hover to see keystrokes and tokens for one interval. Click the chart to browse with the left and right arrow keys. Move the pointer away or press Esc to return to the totals.
 
-Total tokens include uncached input, output (including reasoning), cache reads and cache writes. The bar below the chart shows each tool’s share of total tokens in its brand color. Hover over a segment or legend label to see the token and request counts. Click to filter the chart and click again to show all tools. The Mac-wide key count and the shares always cover the full period.
+Total tokens include uncached input, output (including reasoning), cache reads and cache writes. Hover over a segment or legend label to see the token and request counts.
 
-Tracking is off by default. Each newly detected tool needs your approval. Session files may contain conversation text. Toccata processes them locally and stores only derived data such as counts, timestamps, and hashes for deduplication. It saves no conversation text or credentials. Turning off a tool in **General settings** clears its statistics from Toccata and leaves the original sessions intact. [Local usage counts (Chinese)](develop.md#ai-活动) may differ from your provider’s bill.
+- **Token share by model** follows the selected period and tool. Identical model names are grouped together. Click a segment or name to blur it and click again to reveal it. You can blur multiple names. Toccata remembers your choices on this Mac. This only changes the display and keeps percentages and usage visible.
+- **Token share by tool** shows the distribution for the selected period in each tool’s brand color. Click to filter the chart and model shares, then click again to show all tools. The Mac-wide key count and the tool shares stay unchanged.
+
+Tracking is off by default. Each newly detected tool needs your approval. Session files may contain conversation text. Toccata processes them locally and stores model names, counts, timestamps, and hashes for deduplication. It saves no conversation text or credentials. Turning off a tool in **General settings** clears its statistics from Toccata and leaves the original sessions intact. [Local usage counts (Chinese)](develop.md#ai-活动) may differ from your provider’s bill.
 
 ## Get Started
 

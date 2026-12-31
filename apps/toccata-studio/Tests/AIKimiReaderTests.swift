@@ -45,6 +45,21 @@ final class AIKimiReaderTests: XCTestCase {
         XCTAssertEqual(rows.map(\.cacheWrite), [2, 2])
     }
 
+    func testModelsComeFromEachUsageRecordOrNestedStatus() throws {
+        let usage = #"{"inputOther":1,"output":2}"#
+        let child = #"{"type":"StatusUpdate","payload":{"model_id":"child","token_usage":\#(usage)}}"#
+        let rows = try read([
+            #"{"type":"usage.record","time":1000,"model":"kimi-one","usage":\#(usage)}"#,
+            #"{"type":"usage.record","time":1001,"model":{"id":"kimi-two"},"usage":\#(usage)}"#,
+            #"{"type":"usage.record","time":1002,"usage":{"modelName":"kimi-three","inputOther":1,"output":2}}"#,
+            #"{"type":"usage.record","time":1003,"model":false,"usage":\#(usage)}"#,
+            #"{"type":"usage.record","time":1004,"content":{"model":"untrusted"},"usage":\#(usage)}"#,
+            #"{"timestamp":2,"message":{"type":"SubagentEvent","payload":{"model":"parent","event":\#(child)}}}"#
+        ])
+        XCTAssertEqual(rows.map(\.model), ["kimi-one", "kimi-two", "kimi-three", nil, nil, "child"])
+        XCTAssertEqual(rows.map(\.output), Array(repeating: 2, count: 6))
+    }
+
     func testIgnoresUnreportedUsageAndIncompleteRecords() throws {
         let rows = try read([
             #"{"type":"usage.record","time":1700000000000,"usage":{"inputOther":0,"output":0}}"#,

@@ -47,6 +47,8 @@ struct AIActivitySeries: Equatable {
     /// Column ranges for the local dates on the axis, including short and long DST days.
     let dayColumns: [Range<Int>]
     let byTool: [AIHarness: AIUsage]
+    /// Shares within the selected tool (or across all tools) over the entire plotted interval.
+    let byModel: [AIModel: AIUsage]
     let totals: AIUsage?
     let keyCount: Int?
     let keyPeak: Int?
@@ -76,6 +78,7 @@ struct AIActivitySeries: Equatable {
         let sources = summaries.filter { $0.value.updated != nil || !$0.value.fiveMinuteBuckets.isEmpty }
         let canShow = tool.map { sources[$0] != nil } ?? !sources.isEmpty
         var tools = sources.mapValues { _ in AIUsage() }
+        var models: [AIModel: AIUsage] = [:]
         let keys = keyboard?.errorMessage == nil ? keyboard?.days ?? [] : []
         let nowMs = ActivityCalculator.milliseconds(now)
         var list: [Point] = []
@@ -118,7 +121,11 @@ struct AIActivitySeries: Equatable {
                         var subtotal = AIUsage()
                         for ms in stride(from: from, to: to, by: Int(AISourceSummary.bucketMs)) {
                             if ms > nowMs { break }
-                            if let row = summary.fiveMinuteBuckets[ms] { subtotal += row }
+                            guard let rows = summary.fiveMinuteBuckets[ms] else { continue }
+                            for (model, row) in rows {
+                                subtotal += row
+                                if selected { models[model, default: AIUsage()] += row }
+                            }
                         }
                         tools[source, default: AIUsage()] += subtotal
                         if selected { usage += subtotal }
@@ -133,6 +140,7 @@ struct AIActivitySeries: Equatable {
         points = list
         dayColumns = columns
         byTool = tools
+        byModel = models
         totals = canShow ? list.compactMap(\.usage).reduce(AIUsage(), +) : nil
         let known = points.compactMap(\.keys)
         keyCount = known.isEmpty ? nil : known.reduce(0, +)
@@ -141,24 +149,31 @@ struct AIActivitySeries: Equatable {
     }
 }
 
-/// Shares always use the full interval across all tools, even when the trend is filtered.
-struct AIUsageDistribution: Equatable {
+/// Token shares use the same denominator and rounding for models and tools.
+struct AIUsageDistribution<Key: Hashable>: Equatable {
     struct Segment: Identifiable, Equatable {
-        let tool: AIHarness
+        let id: Key
         let usage: AIUsage
         let fraction: Double
         let start: Double
-        var id: AIHarness { tool }
     }
 
     let totalTokens: Int
     let segments: [Segment]
 
-    init(byTool: [AIHarness: AIUsage]) {
-        // Swift's stable sort keeps enumeration order for ties.
-        let ranked = AIHarness.allCases.compactMap { tool -> (tool: AIHarness, usage: AIUsage)? in
-            guard let usage = byTool[tool], usage.totalTokens > 0 else { return nil }
-            return (tool, usage)
+    init(byTool: [AIHarness: AIUsage]) where Key == AIHarness {
+        self.init(byTool, order: AIHarness.allCases)
+    }
+
+    init(byModel: [AIModel: AIUsage]) where Key == AIModel {
+        self.init(byModel, order: byModel.keys.sorted())
+    }
+
+    private init(_ values: [Key: AIUsage], order: [Key]) {
+        // Swift's stable sort preserves the supplied order for tied shares.
+        let ranked = order.compactMap { key -> (id: Key, usage: AIUsage)? in
+            guard let usage = values[key], usage.totalTokens > 0 else { return nil }
+            return (key, usage)
         }.sorted { $0.usage.totalTokens > $1.usage.totalTokens }
         let total = ranked.reduce(0) { $0 + $1.usage.totalTokens }
         totalTokens = total
@@ -166,7 +181,7 @@ struct AIUsageDistribution: Equatable {
         segments = ranked.map { item in
             let start = Double(offset) / Double(total)
             offset += item.usage.totalTokens
-            return Segment(tool: item.tool, usage: item.usage,
+            return Segment(id: item.id, usage: item.usage,
                            fraction: Double(item.usage.totalTokens) / Double(total), start: start)
         }
     }

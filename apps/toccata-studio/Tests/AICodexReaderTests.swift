@@ -27,6 +27,42 @@ final class AICodexReaderTests: XCTestCase {
         return row(second, "event_msg", #"{"type":"token_count","info":{"total_token_usage":\#(total),"last_token_usage":\#(item)}}"#)
     }
 
+    func testModelFollowsTurnsAndReroutingWithoutGuessingFromProvidersOrMessages() throws {
+        let records = try read([
+            row(1, "session_meta", #"{"model_provider":"openai"}"#),
+            response(2, "unknown", usage(1, 1)),
+            row(3, "turn_context", #"{"model":"gpt-a"}"#),
+            checkpoint(4, usage(2, 2)),
+            row(5, "event_msg", #"{"type":"model_reroute","from_model":"gpt-a","to_model":"gpt-b"}"#),
+            response(6, "r", usage(3, 3)),
+            row(7, "turn_context", #"{"model":"gpt-c"}"#),
+            row(8, "token_usage_record", #"{"response_id":"s","model":"actual","usage":\#(usage(4, 4))}"#),
+            row(9, "response_item", #"{"type":"message","model":"ignored"}"#),
+            response(10, "t", usage(5, 5)),
+            response(11, "r", usage(3, 3)),
+            row(12, "turn_context", #"{"model":null}"#),
+            row(13, "token_usage_record", #"{"response_id":"u","model":{},"usage":\#(usage(6, 6))}"#)
+        ])
+        XCTAssertEqual(records.map(\.model), [nil, "gpt-a", "gpt-b", "actual", "gpt-c", nil])
+        XCTAssertEqual(records.map(\.input), [1, 2, 3, 4, 5, 6])
+    }
+
+    func testExplicitModelSurvivesPairingAndCompaction() throws {
+        let t = usage(19, 4, read: 3)
+        let context = row(1, "turn_context", #"{"model":"requested"}"#)
+        let checkpoint = row(2, "event_msg", #"{"type":"token_count","info":{"model":"reported","last_token_usage":\#(t)}}"#)
+        let legacy = response(3, "r", t)
+        let explicit = row(3, "token_usage_record", #"{"response_id":"r","model_slug":"actual","usage":\#(t)}"#)
+        for pair in [[checkpoint, legacy], [legacy, checkpoint]] {
+            XCTAssertEqual(try read([context] + pair).map(\.model), ["reported"])
+        }
+        for pair in [[checkpoint, explicit], [explicit, checkpoint]] {
+            XCTAssertEqual(try read([context] + pair).map(\.model), ["actual"])
+        }
+        let compact = row(4, "compacted", #"{"compaction_response_id":"c","latest_token_usage_record":{"response_id":"c","model":"compact","usage":\#(t)}}"#)
+        XCTAssertEqual(try read([context, compact]).map(\.model), ["compact"])
+    }
+
     func testPairsLegacyAndNewEventsWithoutAddingCacheOrReasoningTwice() throws {
         let t = usage(50, 6, read: 35, write: 10)
         let records = try read([

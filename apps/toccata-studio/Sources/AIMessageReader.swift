@@ -6,7 +6,7 @@ enum AIMessageReader {
     static func claude(_ url: URL) throws -> [AIUsageRecord] {
         try read(url) { (entry: Entry) in
             guard entry.type == "assistant", entry.isApiErrorMessage != true,
-                  let message = entry.message, message.model != "<synthetic>",
+                  let message = entry.message, message.model?.value != "<synthetic>",
                   message.role == nil || message.role == "assistant",
                   let usage = message.usage else { return nil }
 
@@ -14,6 +14,7 @@ enum AIMessageReader {
             // its message ID, so neither the file nor the session is its key.
             return Call(request: nonempty(entry.requestId),
                         block: nonempty(message.id) ?? nonempty(entry.uuid),
+                        model: AIUsageRecord.normalizedModel(message.model?.value),
                         counts: Counts(input: Int(usage.input_tokens ?? 0),
                                        output: Int(usage.output_tokens ?? 0),
                                        read: Int(usage.cache_read_input_tokens ?? 0),
@@ -62,9 +63,18 @@ enum AIMessageReader {
         let message: Message?
 
         struct Message: Decodable {
-            let role, model, id: String?
+            let role, id: String?
+            let model: ModelField?
             let timestamp: Stamp?
             let usage: ClaudeUsage?
+
+            // Keep usage even when a client writes structured metadata here.
+            struct ModelField: Decodable {
+                let value: String?
+                init(from decoder: Decoder) throws {
+                    value = try? decoder.singleValueContainer().decode(String.self)
+                }
+            }
         }
     }
 
@@ -73,12 +83,13 @@ enum AIMessageReader {
     }
 
     private struct Call {
-        let request, block: String?
+        let request, block, model: String?
         let counts: Counts
     }
 
     private struct Response {
         var request: String?
+        var model: String?
         let fallback: String
         var time: Int64
         var counts: Counts
@@ -86,18 +97,21 @@ enum AIMessageReader {
 
         mutating func update(_ call: Call, at timestamp: Int64) {
             if request == nil { request = call.request }
+            // A repeated block can supply the model without changing its usage.
+            if model == nil { model = call.model }
             // Replays must not move a call into a different day or replace
             // the final usage with an earlier partial snapshot.
             guard timestamp >= time, counts != call.counts, !prior.contains(call.counts) else { return }
             prior.insert(counts)
             counts = call.counts
+            if let updated = call.model { model = updated }
             time = timestamp
         }
 
         var record: AIUsageRecord {
             let id = request.map { "request:" + $0 } ?? fallback
             return AIUsageRecord(id: id, timeMs: time, input: counts.input, output: counts.output,
-                                 cacheRead: counts.read, cacheWrite: counts.write)
+                                 cacheRead: counts.read, cacheWrite: counts.write, model: model)
         }
     }
 
@@ -131,7 +145,8 @@ enum AIMessageReader {
             } else {
                 let fallback = call.block.map { "block:\($0)" }
                     ?? "line:\(url.lastPathComponent):\(lineNumber):\(time)"
-                responses.append(Response(request: call.request, fallback: fallback, time: time, counts: counts))
+                responses.append(Response(request: call.request, model: call.model, fallback: fallback,
+                                          time: time, counts: counts))
             }
         }
         return responses.map(\.record)

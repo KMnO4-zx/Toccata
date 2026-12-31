@@ -54,6 +54,24 @@ final class AIOpenCodeReaderTests: XCTestCase {
         ])
     }
 
+    func testModelMetadataAcrossSchemasDoesNotChangeDeduplication() throws {
+        let url = try temporaryFile()
+        try createDatabase(url, sql: legacy + modern + """
+            ALTER TABLE session_message ADD COLUMN model_id TEXT;
+            INSERT INTO message VALUES
+            ('a',100,'{"role":"assistant","modelID":"legacy","tokens":{"input":7,"output":1}}'),
+            ('b',101,'{"role":"assistant","model":{"id":"nested"},"tokens":{"input":2,"output":3}}');
+            INSERT INTO session_message VALUES
+            ('a','main','assistant',100,'{"tokens":{"input":7,"output":2}}',NULL),
+            ('c','main','assistant',102,'{"model":"fallback","tokens":{"input":4,"output":1}}','column-model'),
+            ('d','main','assistant',103,'{"model":{"providerID":"gateway"},"tokens":{"input":5,"output":5}}',NULL),
+            ('e','main','assistant',104,'{"model":{"modelID":"nested-model"},"tokens":{"input":6,"output":7}}',NULL);
+            """)
+        let rows = try AIOpenCodeReader.database(url).sorted { $0.timeMs < $1.timeMs }
+        XCTAssertEqual(rows.map(\.model), ["legacy", "nested", "column-model", nil, "nested-model"])
+        XCTAssertEqual(rows.map(\.output), [2, 3, 1, 5, 7])
+    }
+
     func testReadsBeyondOneBatchAndSeesUpdates() throws {
         let url = try temporaryFile()
         try createDatabase(url, sql: modern + """
@@ -91,6 +109,25 @@ final class AIOpenCodeReaderTests: XCTestCase {
         ])
         try Data(json.replacingOccurrences(of: "assistant", with: "user").utf8).write(to: url)
         XCTAssertEqual(try AIOpenCodeReader.message(url), [])
+    }
+
+    func testLegacyModelCanBeStringOrObjectWithoutLosingUnknownShapes() throws {
+        let url = try temporaryFile()
+        let cases: [(String, String?)] = [
+            (#""modelID":"direct""#, "direct"),
+            (#""model":"plain""#, "plain"),
+            (#""model":{"id":"nested"}"#, "nested"),
+            (#""modelID":false,"model":{"providerID":"gateway"}"#, nil)
+        ]
+        for (field, expected) in cases {
+            let json = """
+                {"id":"a","role":"assistant",\(field),"time":{"created":10},"tokens":{"input":4,"output":6}}
+                """
+            try Data(json.utf8).write(to: url)
+            XCTAssertEqual(try AIOpenCodeReader.message(url), [
+                AIUsageRecord(id: "a", timeMs: 10, input: 4, output: 6, model: expected)
+            ])
+        }
     }
 
     private func temporaryFile() throws -> URL {

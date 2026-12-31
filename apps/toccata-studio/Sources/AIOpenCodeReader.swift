@@ -1,6 +1,25 @@
 import Foundation
 import SQLite3
 
+/// OpenCode and ZCode both store assistant metadata in a message's data column.
+/// Only project text identifiers. An unrecognized model object must not invalidate usage.
+enum AIMessageModel {
+    static let jsonSQL: String = {
+        let paths = ["modelID", "modelId", "model_id", "model.modelID", "model.id", "model"]
+        let fields = paths.map { path in
+            "CASE WHEN json_type(data, '$.\(path)') = 'text' THEN NULLIF(trim(json_extract(data, '$.\(path)')), '') END"
+        }
+        return "COALESCE(" + fields.joined(separator: ", ") + ")"
+    }()
+
+    static func sql(columns: Set<String>, fallback: String) -> String {
+        let names = ["response_model", "model_id", "model", "model_name"].filter(columns.contains)
+        guard !names.isEmpty else { return fallback }
+        let fields = names.map { "CASE WHEN typeof(\($0)) = 'text' THEN NULLIF(trim(\($0)), '') END" }
+        return "COALESCE(" + (fields + [fallback]).joined(separator: ", ") + ")"
+    }
+}
+
 /// OpenCode writes one assistant message per step and updates it in place.
 /// Session totals and step-finish parts describe the same work.
 enum AIOpenCodeReader {
@@ -33,11 +52,13 @@ enum AIOpenCodeReader {
                             """
                     }
                 }
-                // Only project counters, timestamp and identity into Swift. Batch by
+                let columns = Set(try db.query("PRAGMA table_info(\(table))") { columnText($0, 1) })
+                let model = AIMessageModel.sql(columns: columns, fallback: AIMessageModel.jsonSQL)
+                // Project only usage, timestamp, model and identity into Swift. Batch by
                 // rowid so a cancelled import releases its snapshot promptly.
                 let sql = """
                     SELECT m.rowid, m.id, m.time_created, json_extract(m.data, '$.time.completed'),
-                           json_extract(m.data, '$.tokens')
+                           json_extract(m.data, '$.tokens'), \(model)
                     FROM \(table) AS m
                     WHERE m.rowid > ? AND json_valid(m.data) AND \(role) = 'assistant'
                     \(skipForkHistory)
@@ -50,10 +71,12 @@ enum AIOpenCodeReader {
                     let batch = try db.query(sql, params: [cursor]) { row -> Int64 in
                         let completed = columnInt64(row, 3)
                         let time = completed > 0 ? completed : columnInt64(row, 2)
+                        let id = columnText(row, 1)
+                        let name = sqlite3_column_type(row, 5) == SQLITE_TEXT ? columnText(row, 5) : records[id]?.model
                         if let bytes = sqlite3_column_blob(row, 4),
                            let tokens = try? decoder.decode(Tokens.self, from: Data(
                                bytes: bytes, count: Int(sqlite3_column_bytes(row, 4))
-                           )), let record = tokens.record(id: columnText(row, 1), time: time) {
+                           )), let record = tokens.record(id: id, time: time, model: name) {
                             records[record.id] = record
                         }
                         return columnInt64(row, 0)
@@ -73,7 +96,7 @@ enum AIOpenCodeReader {
         guard let message = try? JSONDecoder().decode(Message.self, from: data),
               message.role == "assistant",
               let time = message.time.completed ?? message.time.created,
-              let record = message.tokens.record(id: message.id, time: time) else { return [] }
+              let record = message.tokens.record(id: message.id, time: time, model: message.model) else { return [] }
         return [record]
     }
 
@@ -86,6 +109,22 @@ enum AIOpenCodeReader {
         let role: String
         let time: Time
         let tokens: Tokens
+        let model: String?
+
+        private enum Key: String, CodingKey { case id, role, time, tokens, modelID, modelId, model_id, model }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: Key.self)
+            id = try values.decode(String.self, forKey: .id)
+            role = try values.decode(String.self, forKey: .role)
+            time = try values.decode(Time.self, forKey: .time)
+            tokens = try values.decode(Tokens.self, forKey: .tokens)
+            let nested = try? values.nestedContainer(keyedBy: Key.self, forKey: .model)
+            let names = [Key.modelID, .modelId, .model_id, .model].compactMap { try? values.decode(String.self, forKey: $0) }
+            model = names.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                ?? (try? nested?.decode(String.self, forKey: .modelID))
+                ?? (try? nested?.decode(String.self, forKey: .id))
+        }
     }
 
     private struct Tokens: Decodable {
@@ -98,7 +137,7 @@ enum AIOpenCodeReader {
         let reasoning: Int?
         let cache: Cache?
 
-        func record(id: String, time: Int64) -> AIUsageRecord? {
+        func record(id: String, time: Int64, model: String?) -> AIUsageRecord? {
             let thought = reasoning ?? 0, read = cache?.read ?? 0, write = cache?.write ?? 0
             let counters = [input, output, thought, read, write]
             guard !id.isEmpty, time > 0,
@@ -106,7 +145,7 @@ enum AIOpenCodeReader {
                   counters.contains(where: { $0 > 0 }) else { return nil }
             // OpenCode reports disjoint counters. "total" already includes them all.
             return AIUsageRecord(id: id, timeMs: time, input: input, output: output + thought,
-                                 cacheRead: read, cacheWrite: write)
+                                 cacheRead: read, cacheWrite: write, model: model)
         }
     }
 }

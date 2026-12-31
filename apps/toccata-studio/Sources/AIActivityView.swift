@@ -152,6 +152,9 @@ private struct AIActivityContent: View {
                 AIComparisonView(series: series, tool: series.tool, now: now, loadingRange: loadingRange) {
                     granularities[series.span] = $0
                 }
+                if series.byModel.values.contains(where: { $0.totalTokens > 0 }) {
+                    AIModelDistributionView(byModel: series.byModel)
+                }
                 AIToolDistributionView(byTool: series.byTool, selection: $tool)
             } else {
                 // Reserve the cards while the first aggregation runs. Never flash
@@ -160,10 +163,12 @@ private struct AIActivityContent: View {
                     .fill(Color.primary.opacity(0.04))
                     .frame(height: 403)
                     .accessibilityHidden(true)
-                RoundedRectangle(cornerRadius: 14)
-                    .fill(Color.primary.opacity(0.04))
-                    .frame(height: 124)
-                    .accessibilityHidden(true)
+                ForEach(0..<2, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(Color.primary.opacity(0.04))
+                        .frame(height: 124)
+                        .accessibilityHidden(true)
+                }
             }
             Label(L10n.tr("全机按键包含所有应用。总 Token 包含未缓存输入、输出（含推理）、缓存读取和缓存写入，仅统计本机有记录的调用。"),
                   systemImage: "info.circle")

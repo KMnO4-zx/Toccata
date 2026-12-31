@@ -22,7 +22,7 @@ enum UsageShareFormat {
     }
 }
 
-/// Keep even subpixel shares proportional. Both callers provide full-size
+/// Keep even subpixel shares proportional. Callers provide full-size
 /// keyboard-accessible legend buttons for the same actions.
 struct UsageShareBar<Segment: UsageShareSegment>: View {
     let segments: [Segment]

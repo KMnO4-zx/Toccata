@@ -10,12 +10,12 @@ struct AIToolDistributionView: View {
     @Environment(\.workspacePageActive) private var pageActive
     @State private var hoveredTool: AIHarness?
 
-    private typealias Segment = AIUsageDistribution.Segment
+    private typealias Segment = AIUsageDistribution<AIHarness>.Segment
 
     var body: some View {
         let _ = language.language
         let segments = AIUsageDistribution(byTool: byTool).segments
-        let tools = segments.map(\.tool)
+        let tools = segments.map(\.id)
         let highlighted = hoveredTool ?? selection
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -63,7 +63,7 @@ struct AIToolDistributionView: View {
     private func legend(_ segments: [Segment]) -> some View {
         HStack(spacing: 6) {
             ForEach(segments) { segment in
-                let tool = segment.tool
+                let tool = segment.id
                 let selected = selection == tool
                 Button { toggle(tool) } label: {
                     HStack(spacing: 6) {

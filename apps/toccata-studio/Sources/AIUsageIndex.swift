@@ -81,7 +81,7 @@ struct AISourceLocations: Sendable {
 struct AISourceSummary: Equatable, Sendable {
     // Local calendar boundaries are chosen at display time, including after a zone change.
     static let bucketMs: Int64 = 5 * 60 * 1_000
-    var fiveMinuteBuckets: [Int64: AIUsage] = [:]
+    var fiveMinuteBuckets: [Int64: [AIModel: AIUsage]] = [:]
     var updated: Date?
     var unavailable = false
     var cacheFailure = false
@@ -116,6 +116,8 @@ actor AIUsageIndex {
     private struct Entry: Codable {
         let stamp: AIFileStamp
         let calls: [AIUsageRecord]
+        // Legacy entries still supply totals while the importer backfills model names.
+        let includesModelMetadata: Bool?
     }
     private struct Cache: Codable {
         var files: [String: Entry] = [:]
@@ -163,8 +165,8 @@ actor AIUsageIndex {
             for call in entry.calls {
                 if let old = distinct[call.id] {
                     // A copied thread may also contain an earlier revision of this reply.
-                    if (old.timeMs, old.output, old.input, old.cacheRead, old.cacheWrite) >=
-                        (call.timeMs, call.output, call.input, call.cacheRead, call.cacheWrite) { continue }
+                    if (old.timeMs, old.output, old.input, old.cacheRead, old.cacheWrite, old.model ?? "") >=
+                        (call.timeMs, call.output, call.input, call.cacheRead, call.cacheWrite, call.model ?? "") { continue }
                 }
                 distinct[call.id] = call
             }
@@ -172,7 +174,8 @@ actor AIUsageIndex {
         var result = AISourceSummary(updated: cache.updated)
         for call in distinct.values {
             let bucket = call.timeMs / AISourceSummary.bucketMs * AISourceSummary.bucketMs
-            result.fiveMinuteBuckets[bucket, default: AIUsage()] += AIUsage(
+            let model = call.model.map(AIModel.named) ?? .unknown
+            result.fiveMinuteBuckets[bucket, default: [:]][model, default: AIUsage()] += AIUsage(
                 calls: 1, input: call.input, output: call.output, cacheRead: call.cacheRead, cacheWrite: call.cacheWrite)
         }
         return result
@@ -193,7 +196,7 @@ actor AIUsageIndex {
                   [row.input, row.output, row.cacheRead, row.cacheWrite].allSatisfy({ (0...Int(UInt32.max)).contains($0) })
             else { return nil }
             return AIUsageRecord(id: hash(row.id), timeMs: row.timeMs, input: row.input, output: row.output,
-                                 cacheRead: row.cacheRead, cacheWrite: row.cacheWrite)
+                                 cacheRead: row.cacheRead, cacheWrite: row.cacheWrite, model: row.model)
         }
     }
 
@@ -211,7 +214,9 @@ actor AIUsageIndex {
             let db = tool == .zCode || (tool == .openCode && url.pathExtension != "json")
             do {
                 let stamp = try AIFileStamp(url, database: db)
-                if cache.files[key]?.stamp != stamp { pending.append((url, key, stamp, db)) }
+                if cache.files[key]?.stamp != stamp || cache.files[key]?.includesModelMetadata != true {
+                    pending.append((url, key, stamp, db))
+                }
             } catch { failed = true }
         }
         let removed = cache.files.keys.filter { !found.contains($0) }
@@ -221,7 +226,7 @@ actor AIUsageIndex {
             try Task.checkCancellation()
             do {
                 let calls = try autoreleasepool { try read(item.url, tool: tool, database: item.db) }
-                cache.files[item.key] = Entry(stamp: item.stamp, calls: calls)
+                cache.files[item.key] = Entry(stamp: item.stamp, calls: calls, includesModelMetadata: true)
             } catch is CancellationError { throw CancellationError() }
             catch { failed = true }
             if previous == nil, Date().timeIntervalSince(lastReport) >= 0.5 {

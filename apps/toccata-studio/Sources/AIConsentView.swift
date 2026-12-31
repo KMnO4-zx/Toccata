@@ -95,7 +95,7 @@ private struct AIPrivacyNote: View {
 
     var body: some View {
         let _ = language.language
-        Label(L10n.tr("Toccata 在本机解析会话文件，只保存用量统计，不保存对话正文或密钥。"),
+        Label(L10n.tr("Toccata 在本机解析会话文件，只保存模型名和用量统计，不保存对话正文或密钥。"),
               systemImage: "lock.shield")
             .font(.callout)
             .foregroundStyle(.secondary)

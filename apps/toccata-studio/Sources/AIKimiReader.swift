@@ -3,13 +3,33 @@ import Foundation
 /// Kimi Code keeps one wire per agent. The original Python CLI instead embedded
 /// subagent status updates in the main wire. Neither needs the context transcript.
 enum AIKimiReader {
+    // Only use metadata attached to this call. A subagent or prediction may
+    // use a different model from the surrounding conversation.
+    private struct Model: Decodable {
+        let name: String?
+
+        private enum Key: String, CodingKey { case model, modelId, id, modelName, name }
+
+        init(from decoder: Decoder) throws {
+            if let text = try? decoder.singleValueContainer().decode(String.self) {
+                name = text
+            } else if let fields = try? decoder.container(keyedBy: Key.self) {
+                name = [Key.model, .modelId, .id, .modelName, .name].lazy
+                    .compactMap { try? fields.decode(String.self, forKey: $0) }.first
+            } else {
+                name = nil
+            }
+        }
+    }
+
     private struct Usage: Decodable {
         let inputOther: Int
         let output: Int
         let inputCacheRead: Int?
         let inputCacheCreation: Int?
+        let model, modelId, modelName: Model?
 
-        func record(time: Int64, messageID: String? = nil, agent: String?) -> AIUsageRecord? {
+        func record(time: Int64, messageID: String? = nil, agent: String?, eventModel: String?) -> AIUsageRecord? {
             let read = inputCacheRead ?? 0
             let write = inputCacheCreation ?? 0
             let values = [inputOther, output, read, write]
@@ -23,7 +43,8 @@ enum AIKimiReader {
                 id = "wire:\(time):\(agent ?? "main"):\(inputOther):\(output):\(read):\(write)"
             }
             return AIUsageRecord(id: id, timeMs: time, input: inputOther, output: output,
-                                 cacheRead: read, cacheWrite: write)
+                                 cacheRead: read, cacheWrite: write,
+                                 model: eventModel ?? model?.name ?? modelId?.name ?? modelName?.name)
         }
     }
 
@@ -31,6 +52,7 @@ enum AIKimiReader {
         let type: String
         let time: Int64
         let agentId: String?
+        let model, modelId, modelName: Model?
         let usage: Usage
     }
 
@@ -45,6 +67,7 @@ enum AIKimiReader {
 
         final class Payload: Decodable {
             let messageId: String?
+            let model, modelId, modelName: Model?
             let tokenUsage: Usage?
             let taskToolCallId: String?
             let event: Envelope?
@@ -59,7 +82,9 @@ enum AIKimiReader {
                 event = child
             }
             guard event.type == "StatusUpdate" else { return nil }
-            return event.payload.tokenUsage?.record(time: ms, messageID: event.payload.messageId, agent: agent)
+            let payload = event.payload
+            return payload.tokenUsage?.record(time: ms, messageID: payload.messageId, agent: agent,
+                                              eventModel: payload.model?.name ?? payload.modelId?.name ?? payload.modelName?.name)
         }
     }
 
@@ -79,7 +104,8 @@ enum AIKimiReader {
             if header.range(of: current) != nil {
                 guard let event = try? decoder.decode(Current.self, from: line),
                       event.type == "usage.record" else { return }
-                record = event.usage.record(time: event.time, agent: event.agentId)
+                record = event.usage.record(time: event.time, agent: event.agentId,
+                                            eventModel: event.model?.name ?? event.modelId?.name ?? event.modelName?.name)
             } else if header.range(of: legacy) != nil {
                 record = try? decoder.decode(Legacy.self, from: line).record
             } else { return }

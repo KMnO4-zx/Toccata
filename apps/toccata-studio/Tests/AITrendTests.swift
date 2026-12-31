@@ -53,8 +53,8 @@ final class AITrendTests: XCTestCase {
         let keys = ActivityCalculator.snapshot(events: events, range: .lastSevenDays, now: now, calendar: utc)
         let a = AIUsage(calls: 1, output: 17), b = AIUsage(calls: 1, cacheRead: 45)
         let sources: [AIHarness: AISourceSummary] = [
-            .codex: AISourceSummary(fiveMinuteBuckets: [86_100_000: a, 86_400_000: b]),
-            .claude: AISourceSummary(fiveMinuteBuckets: [86_400_000: a])
+            .codex: AISourceSummary(fiveMinuteBuckets: [86_100_000: [.unknown: a], 86_400_000: [.unknown: b]]),
+            .claude: AISourceSummary(fiveMinuteBuckets: [86_400_000: [.unknown: a]])
         ]
         func series(_ step: AITrendGranularity? = nil) -> AIActivitySeries {
             AIActivitySeries(interval: interval, now: now, calendar: utc, keyboard: keys,
