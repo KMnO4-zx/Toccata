@@ -11,11 +11,24 @@ extension AIActivitySeries {
     }
 }
 
+extension AITrendGranularity {
+    var title: String {
+        switch self {
+        case .fiveMinutes: return L10n.tr("每 5 分钟")
+        case .quarterHour: return L10n.tr("每 15 分钟")
+        case .hour: return L10n.tr("每小时")
+        case .threeHours: return L10n.tr("每 3 小时")
+        case .day: return L10n.tr("每天")
+        }
+    }
+}
+
 struct AIComparisonView: View {
     let series: AIActivitySeries
     let tool: AIHarness?
     let now: Date
     let loadingRange: Bool
+    let onGranularityChange: (AITrendGranularity) -> Void
 
     @ObservedObject private var language = LanguageSettings.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -25,14 +38,20 @@ struct AIComparisonView: View {
     @FocusState private var focused: Bool
 
     private var tokenColor: Color { tool?.activityTint(in: scheme) ?? .indigo }
-    private let trackHeight: CGFloat = 72
-    private let trackSpacing: CGFloat = 10
-    private let tickHeight: CGFloat = 20
+    private struct PlotID: Hashable {
+        let interval: DateInterval
+        let granularity: AITrendGranularity
+        let tool: AIHarness?
+    }
+
+    private var plotID: PlotID {
+        PlotID(interval: series.interval, granularity: series.granularity, tool: tool)
+    }
 
     private var dateTitle: String {
         let start = series.interval.start
         let last = series.interval.end.addingTimeInterval(-1)
-        if series.hourly {
+        if series.span == .singleDay {
             return start.formatted(.dateTime.year().month().day().locale(L10n.locale))
         }
         return (start..<last).formatted(.interval.year().month().day().locale(L10n.locale))
@@ -40,8 +59,9 @@ struct AIComparisonView: View {
 
     var body: some View {
         let _ = language.language
-        let keyPeak = series.points.compactMap(\.keys).max()
-        let tokenPeak = series.points.compactMap { $0.usage?.totalTokens }.max()
+        let keyPeak = series.keyPeak
+        let tokenPeak = series.tokenPeak
+        let point = series.detail(at: selection, now: now)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 7) {
                 Text(L10n.tr("活动趋势")).font(.system(size: 15, weight: .semibold))
@@ -49,25 +69,35 @@ struct AIComparisonView: View {
                     .foregroundStyle(.secondary)
                     .help(L10n.tr("两行分别按各自峰值显示"))
                     .accessibilityLabel(L10n.tr("两行分别按各自峰值显示"))
+                if series.span.options.count > 1 {
+                    SettingsPopoverPicker(title: L10n.tr("时间粒度"), options: series.span.options,
+                        selection: Binding(get: { series.granularity }, set: onGranularityChange),
+                        optionTitle: { $0.title }, popoverWidth: 156)
+                        .padding(.leading, 5)
+                        .accessibilityIdentifier("ai-trend-granularity")
+                }
                 Spacer()
                 if loadingRange { ProgressView().controlSize(.small) }
                 Label(dateTitle, systemImage: "calendar")
                     .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.8)
             }
+            .frame(height: 26)
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: trackSpacing) {
+                VStack(alignment: .leading, spacing: AITrendPlot.spacing) {
                     legend(L10n.tr("全机按键"), peak: keyPeak, color: .blue)
                     legend(L10n.tr("总 Token"), peak: tokenPeak, color: tokenColor)
-                    Color.clear.frame(height: tickHeight)
+                    Color.clear.frame(height: AITrendPlot.tickHeight)
                 }
                 .frame(width: 112, alignment: .leading)
-                chart(keys: keyPeak ?? 0, tokens: tokenPeak ?? 0)
+                chart(point: point)
             }
             Divider()
-            detail(series.detail(at: selection, now: now))
+            detail(point)
         }
         .aiActivityCard()
         .onChange(of: series.interval) { _ in selection = nil }
+        .onChange(of: series.granularity) { _ in selection = nil }
         .onValueChange(of: pageActive) {
             if !pageActive {
                 selection = nil
@@ -89,105 +119,72 @@ struct AIComparisonView: View {
             Text(L10n.tr("峰值 \(peak?.formatted() ?? "—")"))
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 .lineLimit(1).minimumScaleFactor(0.8)
-        }.frame(height: trackHeight)
+        }.frame(height: AITrendPlot.trackHeight)
     }
 
-    private func chart(keys: Int, tokens: Int) -> some View {
+    private func chart(point: AIActivitySeries.Point) -> some View {
         GeometryReader { proxy in
-            let width = proxy.size.width / CGFloat(max(1, series.points.count))
-            ZStack(alignment: .leading) {
-                VStack(spacing: trackSpacing) {
-                    guides
-                    guides
-                    Color.clear.frame(height: tickHeight)
-                }
+            let pitch = proxy.size.width / CGFloat(max(1, series.points.count))
+            ZStack(alignment: .topLeading) {
+                AITrendPlot(series: series, tokenColor: tokenColor, now: now)
+                    .equatable()
+                    .id(plotID)
+                    .transition(.opacity)
                 if let index = series.points.firstIndex(where: { $0.id == selection }) {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.blue.opacity(0.09))
-                        .frame(width: width)
-                        .offset(x: CGFloat(index) * width)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: index)
+                    // Keep the cursor attached to the pointer, even during a fast sweep.
+                    RoundedRectangle(cornerRadius: min(7, pitch / 3), style: .continuous)
+                        .fill(Color.blue.opacity(pitch < 12 ? 0.17 : 0.09))
+                        .frame(width: pitch, height: AITrendPlot.height - AITrendPlot.tickHeight - AITrendPlot.spacing)
+                        .overlay {
+                            if pitch < 12 {
+                                Rectangle().fill(Color.primary.opacity(0.32)).frame(width: 1)
+                            }
+                        }
+                        .overlay(alignment: .bottom) {
+                            if pitch < 12 {
+                                Circle().fill(Color.blue).frame(width: 5, height: 5).offset(y: 6)
+                            }
+                        }
+                        .offset(x: CGFloat(index) * pitch)
                         .transition(.opacity)
                         .allowsHitTesting(false)
                 }
-                HStack(spacing: 0) {
-                    ForEach(series.points) { point in
-                        let selected = point.id == selection
-                        Button {
-                            selection = point.id
-                            focused = true
-                        } label: {
-                            VStack(spacing: trackSpacing) {
-                                bar(point.keys, peak: keys, width: width, color: .blue)
-                                bar(point.usage?.totalTokens, peak: tokens, width: width, color: tokenColor)
-                                Text(tick(point))
-                                    .font(.system(size: 11, weight: selected ? .semibold : .regular).monospacedDigit())
-                                    .foregroundStyle(selected ? Color.blue : Color.secondary)
-                                    .lineLimit(1).minimumScaleFactor(0.8)
-                                    .frame(height: tickHeight)
-                            }
-                            .frame(width: width)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(point.start > now)
-                        .accessibilityLabel(pointTitle(point))
-                        .accessibilityValue(L10n.tr("全机按键 \(point.keys?.formatted() ?? "—")，总 Token \(point.usage?.totalTokens.formatted() ?? "—")"))
-                        .accessibilityAddTraits(selected ? [.isSelected] : [])
-                    }
-                }
-                .id(series.interval)
-                .transition(.opacity)
             }
-            .animation(reduceMotion ? nil : WorkspaceMotion.detailChange, value: series.interval)
+            .animation(reduceMotion ? nil : WorkspaceMotion.detailChange, value: plotID)
             .contentShape(Rectangle())
             .onContinuousHover { phase in
                 guard pageActive else { return }
                 let date = series.hoveredDate(phase, in: proxy.size, now: now)
                 if selection != date { selection = date }
             }
+            .onTapGesture { location in
+                guard pageActive, let date = series.hoveredDate(.active(location), in: proxy.size, now: now) else { return }
+                selection = date
+                focused = true
+            }
         }
-        .frame(height: 2 * (trackHeight + trackSpacing) + tickHeight)
+        .frame(height: AITrendPlot.height)
         .focusable(pageActive)
         .focused($focused)
         .modifier(WorkspaceSelectionFocusAppearance())
         .onMoveCommand { direction in
-            guard pageActive, focused, direction == .left || direction == .right,
-                  let last = series.points.lastIndex(where: { $0.start <= now }) else { return }
-            let step = direction == .left ? -1 : 1
-            let index = series.points.firstIndex { $0.id == selection }
-            let next = index.map { $0 + step } ?? (step < 0 ? last : 0)
-            guard (0...last).contains(next) else { return }
-            selection = series.points[next].id
+            guard focused, direction == .left || direction == .right else { return }
+            move(by: direction == .left ? -1 : 1)
         }
         .onExitCommand { selection = nil }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(selection == nil ? dateTitle : pointTitle(point))
+        .accessibilityValue(L10n.tr("全机按键 \(point.keys?.formatted() ?? "—")，总 Token \(point.usage?.totalTokens.formatted() ?? "—")"))
+        .accessibilityAdjustableAction { move(by: $0 == .increment ? 1 : -1) }
         .accessibilityIdentifier("ai-comparison")
     }
 
-    private var guides: some View {
-        Color.clear.frame(height: trackHeight)
-            .overlay {
-                GeometryReader { proxy in
-                    Path { path in
-                        let y = proxy.size.height / 2
-                        path.move(to: CGPoint(x: 0, y: y))
-                        path.addLine(to: CGPoint(x: proxy.size.width, y: y))
-                    }
-                    .stroke(Color.primary.opacity(0.075), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                }
-            }
-            .overlay(alignment: .bottom) { Rectangle().fill(Color.primary.opacity(0.09)).frame(height: 1) }
-            .allowsHitTesting(false)
-    }
-
-    private func bar(_ value: Int?, peak: Int, width: CGFloat, color: Color) -> some View {
-        let fraction = CGFloat(value ?? 0) / CGFloat(max(peak, 1))
-        let height = fraction == 0 ? 0 : max(1.5, (trackHeight - 6) * fraction)
-        return RoundedRectangle(cornerRadius: min(4, width * 0.16), style: .continuous)
-            .fill(LinearGradient(colors: [color.opacity(0.78), color], startPoint: .top, endPoint: .bottom))
-            .frame(width: min(32, width * 0.52), height: height)
-            .frame(height: trackHeight, alignment: .bottom)
-            .animation(reduceMotion ? nil : WorkspaceMotion.pageChange, value: fraction)
+    private func move(by step: Int) {
+        guard pageActive, let last = series.points.lastIndex(where: { $0.start <= now }) else { return }
+        let index = series.points.firstIndex { $0.id == selection }
+        let next = index.map { $0 + step } ?? (step < 0 ? last : 0)
+        guard (0...last).contains(next) else { return }
+        selection = series.points[next].id
     }
 
     private func detail(_ point: AIActivitySeries.Point) -> some View {
@@ -200,7 +197,7 @@ struct AIComparisonView: View {
                 Text(tool?.title ?? L10n.tr("全部工具")).foregroundStyle(.secondary)
                 Spacer()
                 if !previewing {
-                    Label(series.hourly ? L10n.tr("悬停查看每小时明细") : L10n.tr("悬停查看每日明细"),
+                    Label(series.granularity == .day ? L10n.tr("悬停查看每日明细") : L10n.tr("悬停查看时段明细"),
                           systemImage: "cursorarrow")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -253,21 +250,16 @@ struct AIComparisonView: View {
         .accessibilityValue(exact)
     }
 
-    private func tick(_ point: AIActivitySeries.Point) -> String {
-        if series.hourly {
-            let hour = Calendar.current.component(.hour, from: point.start)
-            return hour % 3 == 0 ? String(format: "%02d", hour) : ""
-        }
-        let parts = Calendar.current.dateComponents([.month, .day], from: point.start)
-        if series.points.count > 14 { return String(parts.day ?? 0) }
-        return "\(parts.month ?? 0)/\(parts.day ?? 0)"
-    }
-
     private func pointTitle(_ point: AIActivitySeries.Point) -> String {
-        let style = Date.FormatStyle.dateTime.month().day().weekday().locale(L10n.locale)
-        let day = point.start.formatted(style)
-        guard series.hourly else { return day }
-        let hour = Date.FormatStyle.dateTime.hour().minute().locale(L10n.locale)
-        return day + " · " + point.start.formatted(hour) + " – " + point.end.formatted(hour)
+        let day = point.start.formatted(.dateTime.month().day().weekday().locale(L10n.locale))
+        guard series.granularity != .day else { return day }
+        let clock = Date.FormatStyle.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
+            .locale(Locale(identifier: "en_GB"))
+        if TimeZone.current.secondsFromGMT(for: point.start) != TimeZone.current.secondsFromGMT(for: point.end) {
+            let zoned = clock.timeZone(.specificName(.short))
+            return "\(day) · \(point.start.formatted(zoned)) – \(point.end.formatted(zoned))"
+        }
+        let end = Calendar.current.isDate(point.start, inSameDayAs: point.end) ? point.end.formatted(clock) : "24:00"
+        return "\(day) · \(point.start.formatted(clock)) – \(end)"
     }
 }

@@ -70,7 +70,9 @@ Open **Time & activity → Keyboard & Apps** and choose today, yesterday, the la
 
 Open **Time & activity → AI activity**, select the tools you want to track, and choose **Enable AI activity**. Toccata reads local usage from Claude Code, Codex, OpenCode, Kimi Code, and ZCode without a gateway.
 
-The summary below the chart shows totals for the selected period. Hover to see a day’s details, or an hour’s details when viewing a single day. Click the chart to browse with the left and right arrow keys. Move the pointer away or press Esc to return to the totals.
+Single-day charts default to 15-minute intervals. Use the interval picker beside **Activity trends** to switch to 5-minute or hourly intervals. For two to seven days, the chart defaults to hourly intervals, with three-hour and daily options. Longer periods use daily totals.
+
+The summary below the chart shows totals for the selected period. Hover to see keystrokes and tokens for one interval. Click the chart to browse with the left and right arrow keys. Move the pointer away or press Esc to return to the totals.
 
 Total tokens include uncached input, output (including reasoning), cache reads and cache writes. The bar below the chart shows each tool’s share of total tokens in its brand color. Hover over a segment or legend label to see the token and request counts. Click to filter the chart and click again to show all tools. The Mac-wide key count and the shares always cover the full period.
 

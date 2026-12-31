@@ -123,6 +123,8 @@ struct ActivityDay: Identifiable, Codable {
     let fnMs: Int64
     let keyCount: Int
     let buckets: [ActivityBucket]
+    // Elapsed from local midnight. Older cached days only have quarter-hour buckets.
+    var fiveMinuteKeyCounts: [Int]? = nil
     var id: Date { date }
 }
 
@@ -226,6 +228,9 @@ enum ActivityCalculator {
             let dayActive = active.compactMap { $0.clipped(to: day) }
             let dayVoice = voice.compactMap { $0.clipped(to: day) }
             let dayDowns = downs.filter { $0.timestampMs >= day.startMs && $0.timestampMs < day.endMs }
+            let stepMs: Int64 = 5 * 60 * 1_000
+            let slots = Int((day.durationMs + stepMs - 1) / stepMs)
+            var fiveMinuteKeyCounts = Array(repeating: 0, count: slots)
             var buckets: [ActivityBucket] = []
             var bucketStart = dayStart
             var downIndex = 0
@@ -234,6 +239,8 @@ enum ActivityCalculator {
                 let bucket = ActivitySpan(startMs: milliseconds(bucketStart), endMs: milliseconds(bucketEnd))
                 var bucketKeys = 0
                 while downIndex < dayDowns.count && dayDowns[downIndex].timestampMs < bucket.endMs {
+                    let elapsed = dayDowns[downIndex].timestampMs - day.startMs
+                    fiveMinuteKeyCounts[Int(elapsed / stepMs)] += 1
                     bucketKeys += 1
                     downIndex += 1
                 }
@@ -248,7 +255,7 @@ enum ActivityCalculator {
             days.append(ActivityDay(date: dayStart,
                 activeMs: dayActive.reduce(0) { $0 + $1.durationMs },
                 fnMs: dayVoice.reduce(0) { $0 + $1.durationMs },
-                keyCount: dayDowns.count, buckets: buckets))
+                keyCount: dayDowns.count, buckets: buckets, fiveMinuteKeyCounts: fiveMinuteKeyCounts))
             dayStart = dayEnd
         }
         return ActivitySnapshot(days: days, activeMs: active.reduce(0) { $0 + $1.durationMs },

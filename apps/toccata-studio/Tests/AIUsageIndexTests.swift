@@ -65,7 +65,7 @@ final class AIUsageIndexTests: XCTestCase {
             try Data(unrelated.utf8).write(to: folder.appendingPathComponent("context.jsonl"))
         }
         let usage = try await index.refresh(.kimiCode)
-        XCTAssertEqual(usage.quarters, [900_000: AIUsage(calls: 1, input: 9, output: 4)])
+        XCTAssertEqual(usage.fiveMinuteBuckets, [900_000: AIUsage(calls: 1, input: 9, output: 4)])
     }
 
     func testZCodeRefreshSeesUncheckpointedUpdates() async throws {
@@ -85,10 +85,10 @@ final class AIUsageIndexTests: XCTestCase {
             """
         XCTAssertEqual(sqlite3_exec(db, setup, nil, nil, nil), SQLITE_OK)
         let first = try await index.refresh(.zCode)
-        XCTAssertEqual(first.quarters[900_000]?.output, 1)
+        XCTAssertEqual(first.fiveMinuteBuckets[900_000]?.output, 1)
         XCTAssertEqual(sqlite3_exec(db, "UPDATE model_usage SET output_tokens=12", nil, nil, nil), SQLITE_OK)
         let second = try await index.refresh(.zCode)
-        XCTAssertEqual(second.quarters[900_000], AIUsage(calls: 1, input: 23, output: 12))
+        XCTAssertEqual(second.fiveMinuteBuckets[900_000], AIUsage(calls: 1, input: 23, output: 12))
     }
 
     func testReconciliationCachePrivacyAndRevocation() async throws {
@@ -103,13 +103,13 @@ final class AIUsageIndexTests: XCTestCase {
         let record = #"{"type":"token_usage_record","timestamp":"1970-01-01T00:15:01Z","payload":{"response_id":"private-id","usage":{"input_tokens":25,"cached_input_tokens":5,"output_tokens":7},"text":"private-body"}}"#
         for file in files { try Data(record.utf8).write(to: file) }
         let first = try await index.refresh(.codex)
-        XCTAssertEqual(first.quarters, [900_000: AIUsage(calls: 1, input: 20, output: 7, cacheRead: 5)])
+        XCTAssertEqual(first.fiveMinuteBuckets, [900_000: AIUsage(calls: 1, input: 20, output: 7, cacheRead: 5)])
         XCTAssertFalse(first.cacheFailure)
         let again = try await index.refresh(.codex)
         XCTAssertEqual(again, first)
         let restarted = AIUsageIndex(locations: locations, directory: cache)
         let restored = await restarted.cached(.codex)
-        XCTAssertEqual(restored?.quarters, first.quarters)
+        XCTAssertEqual(restored?.fiveMinuteBuckets, first.fiveMinuteBuckets)
         for file in try FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil) {
             let bytes = try Data(contentsOf: file)
             for secret in ["private-thread", "private-id", "private-body", home.path] {
@@ -121,10 +121,10 @@ final class AIUsageIndexTests: XCTestCase {
             .replacingOccurrences(of: #""output_tokens":7"#, with: #""output_tokens":79"#)
         try Data(revision.utf8).write(to: files[0], options: .atomic)
         let updated = try await restarted.refresh(.codex)
-        XCTAssertEqual(updated.quarters, [1_800_000: AIUsage(calls: 1, input: 20, output: 79, cacheRead: 5)])
+        XCTAssertEqual(updated.fiveMinuteBuckets, [1_800_000: AIUsage(calls: 1, input: 20, output: 79, cacheRead: 5)])
         try FileManager.default.removeItem(at: files[0])
         let remaining = try await restarted.refresh(.codex)
-        XCTAssertEqual(remaining.quarters, first.quarters)
+        XCTAssertEqual(remaining.fiveMinuteBuckets, first.fiveMinuteBuckets)
         try await restarted.remove(.codex)
         let cleared = await restarted.cached(.codex)
         XCTAssertNil(cleared)

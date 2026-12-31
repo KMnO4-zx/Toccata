@@ -300,7 +300,9 @@ final class DailyStatisticsCache {
         let end = ActivityCalculator.milliseconds(day.end)
         let nowMs = ActivityCalculator.milliseconds(now)
         let reusable = day.end <= now && !liveConnected
-        if reusable, let saved: Summary = try cache.decoded("SELECT json FROM daily_summaries WHERE day_start=?", [.integer(start)]) {
+        // Refresh older summaries one day at a time and keep the event index.
+        if reusable, let saved: Summary = try cache.decoded("SELECT json FROM daily_summaries WHERE day_start=?", [.integer(start)]),
+           saved.day.fiveMinuteKeyCounts != nil {
             counters.dayCacheHits += 1
             return saved
         }

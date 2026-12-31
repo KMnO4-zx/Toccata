@@ -133,6 +133,21 @@ final class ActivityTests: XCTestCase {
         XCTAssertEqual(result.days[0].buckets.reduce(0) { $0 + $1.fnMs }, result.fnMs)
     }
 
+    func testFiveMinuteCountsUseActualDeduplicatedDownsAndHalfOpenBoundaries() throws {
+        let shared = event(300_000, key: 12, kind: 0)
+        let result = snapshot([
+            event(-1, kind: 0), event(299_999, kind: 0), shared,
+            event(300_001, key: 12, kind: 1, hold: 1),
+            event(900_000, kind: 0), event(1_000_001, kind: 0)
+        ], nowOffset: 1_000_000, liveEvents: [shared, event(300_000, key: 13, kind: 0)], connected: true)
+        let day = try XCTUnwrap(result.days.first)
+        let counts = try XCTUnwrap(day.fiveMinuteKeyCounts)
+        XCTAssertEqual(counts.count, 288)
+        XCTAssertEqual(Array(counts.prefix(5)), [1, 2, 0, 1, 0])
+        XCTAssertEqual(counts.reduce(0, +), day.keyCount)
+        XCTAssertEqual(day.buckets.prefix(2).map(\.keyCount), [3, 1])
+    }
+
     func testFnTimeIsSplitAcrossBucketsWithoutCountingBoundaryPressTwice() {
         let down = event(840_000, key: 63, kind: 0)
         let up = event(1_980_000, key: 63, kind: 1, hold: 1_140_000)

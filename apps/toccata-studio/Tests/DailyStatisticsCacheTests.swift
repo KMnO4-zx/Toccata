@@ -57,6 +57,29 @@ final class DailyStatisticsCacheTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.cacheURL.path))
     }
 
+    func testLegacyDayWithoutFiveMinuteCountsIsRebuiltOnce() throws {
+        let fixture = try makeFixture()
+        try fixture.append([Row(ms(date(20, minute: 5)), key: 12)])
+        let now = date(27, hour: 12)
+        let selected = range(date(20), date(21))
+        _ = try compare(fixture.cache(), fixture: fixture, range: selected, now: now)
+        try fixture.execute("""
+            UPDATE daily_summaries
+            SET json = CAST(json_remove(CAST(json AS TEXT), '$.day.fiveMinuteKeyCounts') AS BLOB)
+            WHERE day_start = \(ms(date(20)))
+            """, at: fixture.cacheURL)
+
+        let cache = fixture.cache()
+        let refreshed = try compare(cache, fixture: fixture, range: selected, now: now)
+        let counts = try XCTUnwrap(refreshed.days.first?.fiveMinuteKeyCounts)
+        XCTAssertEqual(Array(counts.prefix(3)), [0, 1, 0])
+        XCTAssertEqual(cache.diagnostics.daysComputed, 1)
+        XCTAssertEqual(cache.diagnostics.dayCacheHits, 1)
+        _ = try compare(cache, fixture: fixture, range: selected, now: now)
+        XCTAssertEqual(cache.diagnostics.daysComputed, 1)
+        XCTAssertEqual(cache.diagnostics.dayCacheHits, 3)
+    }
+
     func testNewOrdinaryEventsOnlyInvalidateTheirOwnDays() throws {
         let fixture = try makeFixture()
         try fixture.append([Row(ms(date(25, hour: 12)), key: 12)])
@@ -196,6 +219,7 @@ final class DailyStatisticsCacheTests: XCTestCase {
                 XCTAssertEqual(result.activeMs, Int64(hours * 3_600_000))
                 XCTAssertEqual(result.fnMs, result.activeMs)
                 XCTAssertEqual(result.days.first?.buckets.count, hours * 4)
+                XCTAssertEqual(result.days.first?.fiveMinuteKeyCounts?.count, hours * 12)
                 let ranks = try cache.topApps(interval: DateInterval(start: start, end: end), limit: 20,
                                              now: now, calendar: local, policy: policy)
                 XCTAssertEqual(ranks.first?.usageMs, result.activeMs)
@@ -469,6 +493,7 @@ final class DailyStatisticsCacheTests: XCTestCase {
             XCTAssertEqual(left.activeMs, right.activeMs, file: file, line: line)
             XCTAssertEqual(left.fnMs, right.fnMs, file: file, line: line)
             XCTAssertEqual(left.keyCount, right.keyCount, file: file, line: line)
+            XCTAssertEqual(left.fiveMinuteKeyCounts, right.fiveMinuteKeyCounts, file: file, line: line)
             XCTAssertEqual(left.buckets.count, right.buckets.count, file: file, line: line)
             for (a, b) in zip(left.buckets, right.buckets) {
                 XCTAssertEqual(a.startMs, b.startMs, file: file, line: line)
@@ -517,9 +542,9 @@ final class DailyStatisticsCacheTests: XCTestCase {
             try execute("BEGIN;\n\(inserts)\nCOMMIT;")
         }
 
-        func execute(_ sql: String) throws {
+        func execute(_ sql: String, at url: URL? = nil) throws {
             var handle: OpaquePointer?
-            let opened = sqlite3_open(sourceURL.path, &handle)
+            let opened = sqlite3_open((url ?? sourceURL).path, &handle)
             guard opened == SQLITE_OK, let handle else {
                 if let handle { sqlite3_close(handle) }
                 throw NSError(domain: "DailyStatisticsCacheTests", code: Int(opened))

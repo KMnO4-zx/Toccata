@@ -67,7 +67,7 @@ final class AIActivityStoreTests: XCTestCase {
 
         store.setEnabled([.claude])
         try await waitUntil { store.lastChecked != nil }
-        XCTAssertEqual(store.summaries[.claude]?.quarters[900_000]?.output, 5)
+        XCTAssertEqual(store.summaries[.claude]?.fiveMinuteBuckets[900_000]?.output, 5)
         let codex = try XCTUnwrap(locations.roots(.codex).first)
         try FileManager.default.createDirectory(at: codex, withIntermediateDirectories: true)
         try await waitUntil {
@@ -84,7 +84,7 @@ final class AIActivityStoreTests: XCTestCase {
         try writeUsage(19)
         var observed: [Int] = []
         let subscription = store.$summaries.sink { values in
-            if let output = values[.claude]?.quarters[900_000]?.output { observed.append(output) }
+            if let output = values[.claude]?.fiveMinuteBuckets[900_000]?.output { observed.append(output) }
             XCTAssertNil(values[.codex])
         }
         store.setEnabled([.claude])
@@ -161,7 +161,7 @@ final class AIActivitySeriesTests: XCTestCase {
         let first = ActivityCalculator.milliseconds(start)
         let last = ActivityCalculator.milliseconds(end.addingTimeInterval(-900))
         let events = [first, last].map { ActivityKeyEvent(timestampMs: $0, keycode: 0, kind: 0) }
-        let usage = AISourceSummary(quarters: [first: AIUsage(calls: 1, output: 4), last: AIUsage(calls: 1, output: 9)])
+        let usage = AISourceSummary(fiveMinuteBuckets: [first: AIUsage(calls: 1, output: 4), last: AIUsage(calls: 1, output: 9)])
         for range in [ActivityRange.thisMonth, .rollingMonth] {
             let interval = range.interval(now: now, calendar: local)
             XCTAssertEqual(interval, DateInterval(start: start, end: end))
@@ -194,15 +194,15 @@ final class AIActivitySeriesTests: XCTestCase {
         func series(_ tool: AIHarness?) -> AIActivitySeries {
             AIActivitySeries(interval: span, now: now, calendar: calendar,
                              keyboard: ActivitySnapshot(days: [day]), captureAvailable: true,
-                             summaries: [.claude: AISourceSummary(quarters: [2_700_000: a]),
-                                         .codex: AISourceSummary(quarters: [3_600_000: b])], tool: tool)
+                             summaries: [.claude: AISourceSummary(fiveMinuteBuckets: [2_700_000: a]),
+                                         .codex: AISourceSummary(fiveMinuteBuckets: [3_600_000: b])], tool: tool, granularity: .hour)
         }
         let all = series(nil), filtered = series(.codex)
         let distribution = AIUsageDistribution(byTool: all.byTool)
         XCTAssertEqual(distribution.totalTokens, 219)
         XCTAssertEqual(filtered.totals?.totalTokens, 10)
         XCTAssertEqual(AIUsageDistribution(byTool: filtered.byTool), distribution)
-        XCTAssertTrue(all.hourly)
+        XCTAssertEqual(all.granularity, .hour)
         XCTAssertEqual(all.points.count, 24)
         let total = AIActivitySeries.Point(start: span.start, end: span.end, keys: 9,
                                           usage: AIUsage(calls: 2, input: 2, output: 12, cacheRead: 200, cacheWrite: 5))
@@ -228,7 +228,7 @@ final class AIActivitySeriesTests: XCTestCase {
         let second = AIUsage(calls: 2, input: 35, output: 18, cacheWrite: 7)
         let series = AIActivitySeries(interval: interval, now: now, calendar: calendar,
             keyboard: nil, captureAvailable: false,
-            summaries: [.codex: AISourceSummary(quarters: [0: first, 3_600_000: second])], tool: nil)
+            summaries: [.codex: AISourceSummary(fiveMinuteBuckets: [0: first, 3_600_000: second])], tool: nil, granularity: .hour)
         let size = CGSize(width: 480, height: 184)
         func preview(_ phase: HoverPhase) -> AIUsage? {
             let date = series.hoveredDate(phase, in: size, now: now)
@@ -269,12 +269,12 @@ final class AIActivitySeriesTests: XCTestCase {
         func series(_ tool: AIHarness?) -> AIActivitySeries {
             AIActivitySeries(interval: span, now: span.end, calendar: local,
                              keyboard: ActivitySnapshot(days: [day]), captureAvailable: false,
-                             summaries: [.codex: AISourceSummary(quarters: [56_700_000: before, 57_600_000: after]),
+                             summaries: [.codex: AISourceSummary(fiveMinuteBuckets: [56_700_000: before, 57_600_000: after]),
                                          .kimiCode: AISourceSummary(updated: span.end),
-                                         .openCode: AISourceSummary(unavailable: true)], tool: tool)
+                                         .openCode: AISourceSummary(unavailable: true)], tool: tool, granularity: .day)
         }
         let all = series(nil)
-        XCTAssertFalse(all.hourly)
+        XCTAssertEqual(all.granularity, .day)
         XCTAssertEqual(all.points.map(\.usage), [before, after])
         XCTAssertNil(all.detail(at: nil, now: span.end).keys)
         XCTAssertNil(series(.openCode).detail(at: nil, now: span.end).usage)

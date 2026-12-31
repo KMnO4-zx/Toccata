@@ -205,6 +205,8 @@ Studio 只统计有用量记录的模型调用，并在每个工具内去重。�
 
 占比条的分母是所选时段内全部工具的总 Token，零用量工具不占位置。切换工具只筛选上方的 AI 趋势和明细。全机按键沿用“键盘与应用”页的去重口径，无法据此把按键归属到某次调用。
 
+单日趋势默认每 15 分钟一柱，可选每 5 分钟或每小时。2 到 7 个自然日默认按小时显示，可选每 3 小时或按天。更长时段按天显示。两行共用时间边界，每天从本地零点重新分段。按键次数由去重后的按下事件按 5 分钟汇总，缺少该字段的旧日缓存首次读取时按日重建。AI 用量按去重后的调用时间在内存中汇总到 5 分钟，切换粒度时复用当前快照。
+
 ## 按键次数与活跃时间计算
 
 统计基于 `key_events` 中的原始键盘事件。`kind = 0` 表示按下（`down`），`kind = 1` 表示松开（`up`）；`ts_ms` 为 Unix epoch 毫秒时间，配对成功的松开事件还保存按住毫秒数 `hold_ms`。按住时长由服务使用单调时钟计算，当前统计不依赖旧的 `app_sessions` 会话表。
@@ -291,7 +293,7 @@ Fn（键码 `63`）的实际按住区间单独合并、裁剪和汇总，**不�
 | 活跃统计、排行与缓存 | `ActivityModels.swift`、`ActivityRepository.swift`、`StatsRepository.swift`、`DailyStatisticsCache.swift` |
 | 键盘与应用、活跃时间线与日历 | `ActivityView.swift`、`AppUsageDistributionView.swift`、`ActivityTimelineView.swift`、`CalendarHeatmapView.swift` |
 | AI 活动授权、本机用量读取与缓存 | `AIConsentView.swift`、`AIActivityStore.swift`、`AIUsageIndex.swift`、`AIMessageReader.swift`、`AICodexReader.swift`、`AIOpenCodeReader.swift`、`AIKimiReader.swift`、`AIZCodeReader.swift` |
-| AI 活动趋势、总 Token 与工具占比 | `AIUsage.swift`、`AIActivitySeries.swift`、`AIActivityView.swift`、`AIComparisonView.swift`、`AIToolDistributionView.swift` |
+| AI 活动趋势、总 Token 与工具占比 | `AIUsage.swift`、`AIActivitySeries.swift`、`AIActivityView.swift`、`AIComparisonView.swift`、`AITrendPlot.swift`、`AIToolDistributionView.swift` |
 | 键盘热力图与实时反馈 | `KeyboardLayout.swift`、`KeyboardHeatmapView.swift`、`LiveKeyboardHeatmapView.swift`、`LiveKeyboardFeedback.swift` |
 | 分享图片 | `ActivityShareSnapshot.swift`、`ActivityShareCard.swift`、`ActivitySharePopover.swift` |
 | 语言、外观与动画 | `LanguageSettings.swift`、`AppearanceSettings.swift`、`WorkspaceMotion.swift` |

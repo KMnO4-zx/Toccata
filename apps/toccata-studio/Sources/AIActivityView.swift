@@ -122,11 +122,13 @@ private struct AIActivityContent: View {
     @State private var visibleInterval: DateInterval?
     @State private var loadingRange = false
     @State private var plotted: AIActivitySeries?
+    @State private var granularities: [AITrendSpan: AITrendGranularity] = [:]
 
     // The snapshot and its reference time are always published together. A live
     // keystroke or a popover update does not require another month of aggregation.
     private struct ChartRequest: Equatable {
         let interval: DateInterval
+        let granularity: AITrendGranularity
         let now: Date
         let captureAvailable: Bool
         let summaries: [AIHarness: AISourceSummary]
@@ -138,21 +140,25 @@ private struct AIActivityContent: View {
     private var interval: DateInterval { visibleInterval ?? requested }
 
     var body: some View {
-        let request = isActive ? ChartRequest(interval: interval, now: now,
+        let span = AITrendSpan(interval)
+        let request = isActive ? ChartRequest(interval: interval,
+            granularity: granularities[span] ?? span.defaultGranularity, now: now,
             captureAvailable: captureEnabled && !permissionRequired,
             summaries: store.summaries, tool: tool) : nil
         VStack(alignment: .leading, spacing: 16) {
             filters
             status
             if let series = plotted, series.isAuthorized(by: store.enabled) {
-                AIComparisonView(series: series, tool: series.tool, now: now, loadingRange: loadingRange)
+                AIComparisonView(series: series, tool: series.tool, now: now, loadingRange: loadingRange) {
+                    granularities[series.span] = $0
+                }
                 AIToolDistributionView(byTool: series.byTool, selection: $tool)
             } else {
                 // Reserve the cards while the first aggregation runs. Never flash
                 // zero usage or a chart from a source whose access was revoked.
                 RoundedRectangle(cornerRadius: 14)
                     .fill(Color.primary.opacity(0.04))
-                    .frame(height: 396)
+                    .frame(height: 403)
                     .accessibilityHidden(true)
                 RoundedRectangle(cornerRadius: 14)
                     .fill(Color.primary.opacity(0.04))
@@ -174,7 +180,8 @@ private struct AIActivityContent: View {
             let snapshot = keyboard
             let next = await Task.detached(priority: .userInitiated) {
                 AIActivitySeries(interval: request.interval, now: request.now, keyboard: snapshot,
-                    captureAvailable: request.captureAvailable, summaries: request.summaries, tool: request.tool)
+                    captureAvailable: request.captureAvailable, summaries: request.summaries, tool: request.tool,
+                    granularity: request.granularity)
             }.value
             guard !Task.isCancelled, next.isAuthorized(by: store.enabled) else { return }
             if plotted != next { plotted = next }

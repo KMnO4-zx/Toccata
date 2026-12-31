@@ -80,7 +80,8 @@ struct AISourceLocations: Sendable {
 
 struct AISourceSummary: Equatable, Sendable {
     // Local calendar boundaries are chosen at display time, including after a zone change.
-    var quarters: [Int64: AIUsage] = [:]
+    static let bucketMs: Int64 = 5 * 60 * 1_000
+    var fiveMinuteBuckets: [Int64: AIUsage] = [:]
     var updated: Date?
     var unavailable = false
     var cacheFailure = false
@@ -170,9 +171,9 @@ actor AIUsageIndex {
         }
         var result = AISourceSummary(updated: cache.updated)
         for call in distinct.values {
-            let quarter = call.timeMs / 900_000 * 900_000
-            result.quarters[quarter, default: AIUsage()] += AIUsage(calls: 1, input: call.input, output: call.output,
-                                                                    cacheRead: call.cacheRead, cacheWrite: call.cacheWrite)
+            let bucket = call.timeMs / AISourceSummary.bucketMs * AISourceSummary.bucketMs
+            result.fiveMinuteBuckets[bucket, default: AIUsage()] += AIUsage(
+                calls: 1, input: call.input, output: call.output, cacheRead: call.cacheRead, cacheWrite: call.cacheWrite)
         }
         return result
     }
