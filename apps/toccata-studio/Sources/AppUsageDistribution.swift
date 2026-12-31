@@ -18,11 +18,17 @@ struct AppUsageDistribution {
     let segments: [Segment]
     let others: [AppRank]
 
-    init(apps: [AppRank]) {
+    /// Use the duration order for both bars, including the same grouped tail.
+    /// Some keyboard events have no application, so only attributed presses count here.
+    func keyFraction(for segment: Segment) -> Double {
+        totalKeys > 0 ? Double(segment.keyCount) / Double(totalKeys) : 0
+    }
+
+    init(apps: [AppRank], capacity: Int = 6) {
+        precondition(capacity > 0)
         let ranked = apps.sorted {
             $0.usageMs == $1.usageMs ? $0.app < $1.app : $0.usageMs > $1.usageMs
         }
-        let capacity = 6
         let visible = ranked.count > capacity ? capacity - 1 : ranked.count
         others = Array(ranked.dropFirst(visible))
         totalMs = ranked.reduce(0) { $0 + $1.usageMs }

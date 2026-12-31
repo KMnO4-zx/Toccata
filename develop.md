@@ -274,7 +274,8 @@ Fn（键码 `63`）的实际按住区间单独合并、裁剪和汇总，**不�
 - **跨范围读取**：查询会考虑范围开始前一个窗口内的按下，以及范围结束后、当前时刻以前补到的松开事件，恢复跨边界的按住区间，再裁剪到选定范围。不能只读取范围内的行后直接累加 `hold_ms`。
 - **应用排行**：使用同样的短窗口与按住区间规则，按事件记录的 `app` 分别求并集。尚未松开的长按在配对落盘后补全；不同应用的窗口可能重叠，各应用时长之和可能超过全局活跃时长。
 - **应用活跃度**按所选时段内全部应用的活跃时长之和计算占比。超过 6 个应用时，工作台展示前 5 个，其余合并为“其他”。点开“其他”可查看各应用的时长、按键次数和占全部应用的比例。菜单栏小窗仍显示完整列表。
-- **缓存与分享**：历史日缓存保留相同计算规则，新增跨日松开事件会使相关日期重新计算；当天及受实时事件影响的日期继续现算。分享图的各区块统一使用一份已提交的数据库快照，不包含尚未落盘的实时事件。
+- **缓存与分享**使用相同的键盘统计规则。新增跨日松开事件会使相关日期的缓存重新计算，当天及受实时事件影响的日期继续现算。分享图中的键盘和应用数据来自同一份已提交的数据库快照，不包含尚未落盘的实时事件。
+- **分享图**按页面顶部的时段生成。按键和 Token 共用时间轴，单日每 15 分钟汇总一次，多日按本地日汇总，两行按各自峰值显示。AI 数据只取已授权且完成过同步的本机汇总，分享时不扫描日志。应用按时长排序，超过四个时保留前三个，其余合并为“其他”。时长占比的分母是各应用时长之和，按键占比的分母是有应用归属的按键总数。
 
 计算实现见 [ActivityModels.swift](apps/toccata-studio/Sources/ActivityModels.swift)、[StatsRepository.swift](apps/toccata-studio/Sources/StatsRepository.swift) 与 [DailyStatisticsCache.swift](apps/toccata-studio/Sources/DailyStatisticsCache.swift)；协议与数据库字段见 [shared/protocol.md](shared/protocol.md)。现有边界用例位于 `ActivityTests.swift`、`StatsRepositoryTests.swift` 和 `DailyStatisticsCacheTests.swift`。
 
@@ -297,7 +298,7 @@ Fn（键码 `63`）的实际按住区间单独合并、裁剪和汇总，**不�
 | AI 活动授权、本机用量读取与缓存 | `AIConsentView.swift`、`AIActivityStore.swift`、`AIUsageIndex.swift`、`AIMessageReader.swift`、`AICodexReader.swift`、`AIOpenCodeReader.swift`、`AIKimiReader.swift`、`AIZCodeReader.swift` |
 | AI 活动趋势、总 Token、模型与工具占比 | `AIUsage.swift`、`AIActivitySeries.swift`、`AIActivityView.swift`、`AIComparisonView.swift`、`AITrendPlot.swift`、`AIModelDistributionView.swift`、`AIToolDistributionView.swift` |
 | 键盘热力图与实时反馈 | `KeyboardLayout.swift`、`KeyboardHeatmapView.swift`、`LiveKeyboardHeatmapView.swift`、`LiveKeyboardFeedback.swift` |
-| 分享图片 | `ActivityShareSnapshot.swift`、`ActivityShareCard.swift`、`ActivitySharePopover.swift` |
+| 分享图片 | `ActivityShareSnapshot.swift`、`ActivityShareCard.swift`、`ActivityShareApplications.swift`、`ActivitySharePopover.swift` |
 | 语言、外观与动画 | `LanguageSettings.swift`、`AppearanceSettings.swift`、`WorkspaceMotion.swift` |
 | 应用生命周期、服务启动与登录项 | `ToccataStudioApp.swift`、`ApplicationLifecycle.swift`、`CoreProcessController.swift`、`LoginItemController.swift` |
 | 关于页、版本与应用内更新 | `AboutView.swift`、`AppVersion.swift`、`UpdateChecker.swift`、`AppUpdateController.swift`、`UpdatePackagePreparer.swift`、`Resources/install-update.sh` |

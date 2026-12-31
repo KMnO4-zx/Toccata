@@ -1,12 +1,38 @@
 import Foundation
 
-/// A frozen, local-only report. Every section uses the same range, timestamp,
-/// policy and committed database snapshot, independent of other page filters.
+/// A frozen, local-only report. Keyboard and apps share one committed database
+/// read. The AI series uses the same bounds and the authorized local summaries.
 struct ActivityShareSnapshot {
     let dates: CalendarDateRange
     let calendar: Calendar
     let activity: ActivitySnapshot
     let apps: [AppRank]
+    let series: AIActivitySeries
+
+    var distribution: AppUsageDistribution {
+        AppUsageDistribution(apps: apps, capacity: 4)
+    }
+
+    /// Clock ticks sit at hour boundaries. Dates sit below their daily bars.
+    var axisTicks: [(position: Double, label: String)] {
+        if series.granularity != .day {
+            let interval = series.interval
+            return stride(from: 0, through: 24, by: 6).map { hour in
+                // Position clock ticks by elapsed time on 23- and 25-hour days.
+                let date = hour == 24 ? interval.end :
+                    calendar.date(bySettingHour: hour, minute: 0, second: 0, of: interval.start) ?? interval.start
+                return (date.timeIntervalSince(interval.start) / interval.duration, String(format: "%02d:00", hour))
+            }
+        }
+        let count = series.points.count
+        guard count > 1 else { return [] }
+        let labels = count <= 7 ? count : 5
+        return (0..<labels).map { tick in
+            let i = Int((Double(tick * (count - 1)) / Double(labels - 1)).rounded())
+            let date = calendar.dateComponents([.month, .day], from: series.points[i].start)
+            return ((Double(i) + 0.5) / Double(count), "\(date.month ?? 0)/\(date.day ?? 0)")
+        }
+    }
 
     var dateLabel: String {
         let first = dateText(dates.start)
@@ -25,19 +51,25 @@ struct ActivityShareSnapshot {
     }
 
     static func load(range: ActivityRange, now: Date = Date(), calendar: Calendar = .current,
-                     url: URL = Database.defaultURL, policy: ActivityPolicy = .load()) throws -> Self {
+                     url: URL = Database.defaultURL, policy: ActivityPolicy = .load(),
+                     summaries: [AIHarness: AISourceSummary] = [:]) throws -> Self {
         let interval = range.interval(now: now, calendar: calendar)
         let last = calendar.date(byAdding: .day, value: -1, to: interval.end) ?? interval.start
         let dates = CalendarDateRange(start: interval.start, end: last, calendar: calendar)
         let database = try Database(url: url)
-        return try database.readSnapshot {
+        let (activity, apps) = try database.readSnapshot {
             let activity = ActivityRepository(url: url, policy: policy, calendar: calendar)
                 .snapshot(range: range, now: now, database: database)
             if let message = activity.errorMessage { throw ActivityShareError.readFailed(message) }
             let apps = try StatsRepository(url: url, policy: policy)
-                .topApps(interval: interval, limit: 6, now: now, database: database)
-            return Self(dates: dates, calendar: calendar, activity: activity, apps: apps)
+                .topApps(interval: interval, limit: Int.max, now: now, calendar: calendar, database: database)
+            return (activity, apps)
         }
+        let series = AIActivitySeries(interval: interval, now: now, calendar: calendar,
+                                      keyboard: activity, captureAvailable: true,
+                                      summaries: summaries, tool: nil,
+                                      granularity: dates.start == dates.end ? .quarterHour : .day)
+        return Self(dates: dates, calendar: calendar, activity: activity, apps: apps, series: series)
     }
 }
 

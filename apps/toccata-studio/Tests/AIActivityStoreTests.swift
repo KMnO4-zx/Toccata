@@ -68,6 +68,7 @@ final class AIActivityStoreTests: XCTestCase {
         store.setEnabled([.claude])
         try await waitUntil { store.lastChecked != nil }
         XCTAssertEqual(store.summaries[.claude]?.fiveMinuteBuckets[900_000]?[.unknown]?.output, 5)
+        XCTAssertEqual(store.shareSummaries[.claude]?.fiveMinuteBuckets[900_000]?[.unknown]?.output, 5)
         let codex = try XCTUnwrap(locations.roots(.codex).first)
         try FileManager.default.createDirectory(at: codex, withIntermediateDirectories: true)
         try await waitUntil {
@@ -81,6 +82,7 @@ final class AIActivityStoreTests: XCTestCase {
         store.setEnabled([.claude, .codex])
         store.setEnabled([])
         XCTAssertTrue(store.summaries.isEmpty)
+        XCTAssertTrue(store.shareSummaries.isEmpty)
         try writeUsage(19)
         var observed: [Int] = []
         let subscription = store.$summaries.sink { values in

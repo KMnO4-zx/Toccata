@@ -21,7 +21,7 @@ final class ActivityShareTests: XCTestCase {
         calendar.date(from: DateComponents(year: 2026, month: 10, day: day, hour: hour))!
     }
 
-    func testCustomRangeUsesSameBoundsAcrossAllSectionsAndCapsAppsAtSix() throws {
+    func testCustomRangeUsesSameBoundsAcrossAllSectionsAndGroupsTailWithoutLosingPresses() throws {
         let start = ActivityCalculator.milliseconds(date(20))
         let end = ActivityCalculator.milliseconds(date(22))
         let rows = (0..<8).map { index in
@@ -44,12 +44,18 @@ final class ActivityShareTests: XCTestCase {
         XCTAssertEqual(report.activity.fnMs, 12_000)
         XCTAssertEqual(report.activity.days.map(\.date), [date(20), date(21)])
         XCTAssertEqual(report.activity.days.flatMap(\.buckets).reduce(0) { $0 + $1.keyCount }, 9)
-        XCTAssertEqual(report.apps.map(\.app), ["app.voice", "app.0", "app.1", "app.2", "app.3", "app.4"])
+        XCTAssertEqual(report.apps.count, 9)
+        let distribution = report.distribution
+        XCTAssertEqual(distribution.segments.map(\.id), [.app("app.voice"), .app("app.0"), .app("app.1"), .other])
+        XCTAssertEqual(distribution.totalKeys, 9)
+        XCTAssertEqual(distribution.totalMs, 52_000)
+        XCTAssertEqual(distribution.segments.last?.keyCount, 6)
+        XCTAssertEqual(distribution.segments.last?.usageMs, 30_000)
         XCTAssertEqual(report.apps.first?.usageMs, 12_000)
         XCTAssertEqual(report.apps.first?.keyCount, 1)
     }
 
-    func testThirtyDayShareIncludesTheFirstDayEvenWhenTimelineIsCollapsed() throws {
+    func testThirtyDayShareIncludesTheFirstDayAndLabelsBothEnds() throws {
         let start = ActivityCalculator.milliseconds(date(2))
         let url = try database(sql: """
             INSERT INTO key_events VALUES(\(start),49,0,NULL,'app.first');
@@ -61,6 +67,71 @@ final class ActivityShareTests: XCTestCase {
         XCTAssertEqual(report.activity.days.count, 30)
         XCTAssertEqual(report.activity.keyCount, 1)
         XCTAssertEqual(report.apps.map(\.app), ["app.first"])
+        XCTAssertEqual(report.series.points.count, 30)
+        XCTAssertEqual(report.series.points.first?.keys, 1)
+        XCTAssertEqual(report.axisTicks.first?.label, "10/2")
+        XCTAssertEqual(report.axisTicks.last?.label, "10/31")
+    }
+
+    func testQuarterHourSeriesMatchesKeyboardAndCountsEachTokenComponentOnce() throws {
+        let now = date(26, hour: 12)
+        let stamp = ActivityCalculator.milliseconds(date(26, hour: 9))
+        let url = try database(sql: """
+            INSERT INTO key_events VALUES(\(stamp),0,0,NULL,'app.a');
+            INSERT INTO key_events VALUES(\(stamp + 3_599_000),3,0,NULL,NULL);
+            INSERT INTO key_events VALUES(\(stamp + 3_600_000),49,0,NULL,'app.b');
+            """)
+        let sample = AIUsage(calls: 1, input: 100, output: 250, cacheRead: 5_000, cacheWrite: 8)
+        let codex = AISourceSummary(fiveMinuteBuckets: [stamp: [.unknown: sample], stamp + 2_700_000: [.unknown: sample],
+                                              stamp + 14_400_000: [.unknown: sample]], updated: now)
+        let claude = AISourceSummary(fiveMinuteBuckets: [stamp + 3_600_000: [.unknown: sample]], updated: now)
+        let report = try ActivityShareSnapshot.load(range: .today, now: now, calendar: calendar, url: url,
+                                                    summaries: [.codex: codex, .claude: claude])
+        let series = report.series
+        XCTAssertEqual(series.granularity, .quarterHour)
+        XCTAssertEqual(series.granularity.title, L10n.tr("每 15 分钟"))
+        XCTAssertEqual(report.axisTicks.map(\.label), ["00:00", "06:00", "12:00", "18:00", "24:00"])
+        XCTAssertEqual(report.axisTicks.map(\.position), [0, 0.25, 0.5, 0.75, 1])
+        XCTAssertEqual(series.points.count, 96)
+        let morning = series.points[36...40] // 09:00, 09:15, 09:30, 09:45, 10:00
+        XCTAssertEqual(morning.map(\.keys), [1, 0, 0, 1, 1])
+        XCTAssertEqual(series.keyCount, report.activity.keyCount)
+        XCTAssertEqual(report.distribution.totalKeys, 2)
+        XCTAssertEqual(morning.map { $0.usage?.totalTokens }, [5_358, 0, 0, 5_358, 5_358])
+        XCTAssertNil(series.points[49].usage)
+        XCTAssertEqual(series.totals?.totalTokens, 16_074)
+        XCTAssertEqual(series.totals?.calls, 3)
+        XCTAssertEqual(series.byTool[.codex]?.calls, 2)
+        XCTAssertFalse(series.isAuthorized(by: [.codex]))
+    }
+
+    func testMultiDaySeriesIncludesBothEndpointsAndExcludesAdjacentDays() throws {
+        let now = date(26, hour: 10)
+        let dates = CalendarDateRange(start: date(20), end: date(21), calendar: calendar)
+        let sample = AIUsage(calls: 1, output: 37)
+        let fiveMinuteBuckets = Dictionary(uniqueKeysWithValues: [date(19, hour: 23), date(20), date(21, hour: 23), date(22)]
+            .map { (ActivityCalculator.milliseconds($0), sample) })
+        let report = try ActivityShareSnapshot.load(range: .custom(dates), now: now, calendar: calendar,
+                                                    url: database(sql: ""),
+                                                    summaries: [.kimiCode: AISourceSummary(fiveMinuteBuckets: fiveMinuteBuckets.mapValues { [.unknown: $0] }, updated: now)])
+        XCTAssertEqual(report.series.granularity, .day)
+        XCTAssertEqual(report.series.points.map { $0.usage?.totalTokens }, [37, 37])
+        XCTAssertEqual(report.series.totals?.totalTokens, 74)
+        XCTAssertEqual(report.axisTicks.map(\.label), ["10/20", "10/21"])
+        XCTAssertEqual(report.axisTicks.map(\.position), [0.25, 0.75])
+    }
+
+    func testLocalClockTicksReflectRepeatedHourAndSyncedEmptySource() throws {
+        var local = calendar
+        local.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let now = try XCTUnwrap(local.date(from: DateComponents(year: 2026, month: 11, day: 2)))
+        let report = try ActivityShareSnapshot.load(range: .yesterday, now: now, calendar: local,
+                                                    url: database(sql: ""),
+                                                    summaries: [.codex: AISourceSummary(updated: now)])
+        XCTAssertEqual(report.series.points.count, 100)
+        XCTAssertEqual(report.axisTicks[1].label, "06:00")
+        XCTAssertEqual(report.axisTicks[1].position, 7.0 / 25, accuracy: 0.0001)
+        XCTAssertEqual(report.series.totals, AIUsage())
     }
 
     func testYesterdayAndSingleDayIncludeEmptyDaysWithoutInventingApps() throws {
@@ -72,6 +143,8 @@ final class ActivityShareTests: XCTestCase {
         XCTAssertEqual(report.activity.days[0].buckets.count, 96)
         XCTAssertEqual(report.activity.keyCount, 0)
         XCTAssertTrue(report.apps.isEmpty)
+        XCTAssertNil(report.series.totals)
+        XCTAssertTrue(report.series.byTool.isEmpty)
     }
 
     func testTodayIsCappedAtSnapshotTimeAndDoesNotChangeAfterLoading() throws {
@@ -99,11 +172,11 @@ final class ActivityShareTests: XCTestCase {
     }
 
     @MainActor
-    func testPNGRenderCopyAndSaveUseIdenticalImageData() throws {
+    func testPNGRenderCopyAndSaveUseIdenticalImageData() async throws {
         _ = NSApplication.shared
         let url = try database(sql: "")
         let report = try ActivityShareSnapshot.load(range: .today, now: date(26, hour: 12), calendar: calendar, url: url)
-        let rendered = try ActivityShareImage.render(report: report, identities: [:])
+        let rendered = try await ActivityShareImage.render(report: report, identities: [:])
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data: rendered.png))
         XCTAssertEqual(bitmap.pixelsWide, 1440)
         XCTAssertGreaterThan(bitmap.pixelsHigh, 1500)

@@ -25,6 +25,34 @@ final class AppUsageDistributionTests: XCTestCase {
         XCTAssertEqual(distribution.segments.map(\.id), [.app("a"), .app("b"), .app("c"), .app("d"), .app("e"), .app("f")])
     }
 
+    func testShareBarsKeepDurationOrderAndFoldTheSameAppsIntoOther() {
+        let apps = [
+            AppRank(app: "ChatGPT", usageMs: 30 * 60_000, keyCount: 3_000),
+            AppRank(app: "Code", usageMs: 60 * 60_000, keyCount: 6_000),
+            AppRank(app: "WeChat", usageMs: 45 * 60_000, keyCount: 2_400),
+            AppRank(app: "Safari", usageMs: 9 * 60_000, keyCount: 210),
+            AppRank(app: "Notes", usageMs: 6 * 60_000, keyCount: 390)
+        ]
+        let distribution = AppUsageDistribution(apps: apps, capacity: 4)
+        XCTAssertEqual(distribution.segments.map(\.id), [.app("Code"), .app("WeChat"), .app("ChatGPT"), .other])
+        XCTAssertEqual(distribution.segments.map(\.fraction), [0.4, 0.3, 0.2, 0.1])
+        XCTAssertEqual(distribution.segments.map(distribution.keyFraction(for:)), [0.5, 0.2, 0.25, 0.05])
+        XCTAssertEqual(distribution.others.map(\.app), ["Safari", "Notes"])
+        XCTAssertEqual(distribution.segments.last?.keyCount, 600)
+        let four = AppUsageDistribution(apps: Array(apps.prefix(4)), capacity: 4)
+        XCTAssertTrue(four.others.isEmpty)
+        XCTAssertEqual(four.segments.last?.id, .app("Safari"))
+    }
+
+    func testShareBarsHandleMissingTimeOrPressesIndependently() {
+        let onlyKeys = AppUsageDistribution(apps: [AppRank(app: "A", usageMs: 0, keyCount: 9)], capacity: 4)
+        XCTAssertEqual(onlyKeys.segments.map(\.fraction), [0])
+        XCTAssertEqual(onlyKeys.segments.map(onlyKeys.keyFraction(for:)), [1])
+        let onlyTime = AppUsageDistribution(apps: [AppRank(app: "B", usageMs: 9, keyCount: 0)], capacity: 4)
+        XCTAssertEqual(onlyTime.segments.map(\.fraction), [1])
+        XCTAssertEqual(onlyTime.segments.map(onlyTime.keyFraction(for:)), [0])
+    }
+
     func testZeroDurationsPreserveKeysWithoutGivingThemWidth() {
         let zero = AppRank(app: "zero", usageMs: 0, keyCount: 9)
         let distribution = AppUsageDistribution(apps: [zero, AppRank(app: "active", usageMs: 500, keyCount: 1)])

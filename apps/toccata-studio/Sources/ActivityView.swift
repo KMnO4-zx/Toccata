@@ -169,7 +169,7 @@ struct ActivityView: View {
         .buttonStyle(.plain)
         .disabled(updating)
         .accessibilityIdentifier("activity-share")
-        .help(L10n.tr("分享所选时段的键盘活动与常用应用"))
+        .help(L10n.tr("分享所选时段的键盘、应用和已启用的 AI 活动"))
         .popover(isPresented: $showsShare, arrowEdge: .bottom) {
             ActivitySharePopover(range: displayed.range, referenceDate: shareReferenceDate,
                                  onClose: { showsShare = false })

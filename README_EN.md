@@ -60,6 +60,7 @@ Open **Time & activity → Keyboard & Apps** and choose today, yesterday, the la
 - The **Activity calendar** sits below the app usage bar. It starts expanded and you can collapse it at any time. Pick a day from the past year or a calendar year to see that day’s statistics. One click takes you back to your previous range.
 - Each cell in the **activity timeline** covers 15 minutes. You can choose a separate range for the timeline. It follows the page again the next time you change the range at the top.
 - The **keyboard heatmap** highlights frequently used keys and responds as you type.
+- **Share** lets you preview, copy, or save a PNG for the selected period. It shows keystrokes in 15-minute intervals for a single day or daily counts for longer periods, a keyboard heatmap, and app shares by active time and keystrokes. Once you enable and sync AI activity, the image also includes the token timeline, total tokens, request count, and each tool’s share of tokens.
 - **Local records**: key codes, timestamps, hold durations, and associated apps are recorded on your Mac. Capture takes no screenshots and records no audio.
 
 ![Keyboard activity: per-key heatmap and activity timelines for the last seven days](images/keyboard-activity.png)

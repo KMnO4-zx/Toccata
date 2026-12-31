@@ -14,6 +14,11 @@ final class AIActivityStore: ObservableObject {
     @Published private var failedRemovals: Set<AIHarness> = []
     var cleanupFailed: Bool { !failedRemovals.isEmpty }
 
+    /// Share the last completed local import, never progress from an initial scan.
+    var shareSummaries: [AIHarness: AISourceSummary] {
+        summaries.filter { enabled.contains($0.key) && $0.value.updated != nil }
+    }
+
     private let defaults: UserDefaults
     private let locations: AISourceLocations
     private let index: AIUsageIndex
