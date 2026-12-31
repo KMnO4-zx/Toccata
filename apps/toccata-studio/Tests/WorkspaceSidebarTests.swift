@@ -5,6 +5,15 @@ import XCTest
 
 @MainActor
 final class WorkspaceSidebarTests: XCTestCase {
+    func testActivityNavigationPreservesOldNamesAndKeepsAISeparate() async {
+        XCTAssertEqual(WorkspaceSection.activity.rawValue, "键盘与应用")
+        for name in ["键盘活跃", "应用与趋势", "按键与应用", "活跃日历", "键盘与应用"] {
+            XCTAssertEqual(WorkspaceSection.destination(named: name), .activity)
+        }
+        XCTAssertEqual(WorkspaceSection.destination(named: "AI 活动"), .aiActivity)
+        XCTAssertEqual(MenuPanelPage.activity.workbenchSection, .activity)
+    }
+
     func testMouseClicksActivateEveryDestination() async throws {
         let fixture = SidebarFixture()
         defer { fixture.close() }
@@ -28,7 +37,10 @@ final class WorkspaceSidebarTests: XCTestCase {
         try await fixture.settle()
         XCTAssertEqual(fixture.model.selection, .review)
 
-        try await fixture.press(.ranking)
+        try await fixture.press(.activity)
+        fixture.send(keyCode: 125, characters: "\u{f701}")
+        try await fixture.settle()
+        XCTAssertEqual(fixture.model.selection, .aiActivity)
         fixture.send(keyCode: 125, characters: "\u{f701}")
         try await fixture.settle()
         XCTAssertEqual(fixture.model.selection, .generalSettings)
@@ -37,7 +49,10 @@ final class WorkspaceSidebarTests: XCTestCase {
         XCTAssertEqual(fixture.model.selection, .generalSettings)
         fixture.send(keyCode: 126, characters: "\u{f700}")
         try await fixture.settle()
-        XCTAssertEqual(fixture.model.selection, .ranking)
+        XCTAssertEqual(fixture.model.selection, .aiActivity)
+        fixture.send(keyCode: 126, characters: "\u{f700}")
+        try await fixture.settle()
+        XCTAssertEqual(fixture.model.selection, .activity)
         try await fixture.press(.tasks)
         fixture.send(keyCode: 126, characters: "\u{f700}")
         try await fixture.settle()
@@ -96,7 +111,7 @@ private final class SidebarFixture {
         // Row centers in this fixed-size fixture, measured from its rendered layout.
         let rowCenters: [WorkspaceSection: CGFloat] = [
             .tasks: 37, .inbox: 69, .taskCalendar: 101, .review: 133,
-            .activity: 198, .ranking: 230, .generalSettings: 295
+            .activity: 198, .aiActivity: 230, .generalSettings: 295
         ]
         let fromTop = rowCenters[destination]!
         let point = NSPoint(x: 110, y: host.view.isFlipped ? fromTop : host.view.bounds.height - fromTop)

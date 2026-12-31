@@ -2,14 +2,19 @@ import SwiftUI
 
 struct CalendarHeatmapView: View {
     @ObservedObject private var interfaceLanguage = LanguageSettings.shared
-    @EnvironmentObject private var refresher: LiveRefresher
+    let refresher: LiveRefresher
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Binding var isExpanded: Bool
+    let isActive: Bool
+    let selectedDay: Date?
+    let onSelectDay: (Date) -> Void
 
-    private let repo = StatsRepository()
+    @State private var keyboardDay: Date?
+    @State private var isExpanded = true
+
     @State private var data: CalendarHeatmapData?
-    @State private var isReloading = false
+    @State private var loadedGeneration: Int?
+    @State private var refresh: Task<Void, Never>?
     @State private var refreshPending = false
 
     // The grid and the legend use exactly the same opaque swatches. In dark
@@ -33,48 +38,61 @@ struct CalendarHeatmapView: View {
         let language = interfaceLanguage.language
         VStack(alignment: .leading, spacing: 0) {
             header
-            // Keep the loaded grid while collapsed and allow for today's outline.
-            chart(language: language)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(height: isExpanded ? nil : 0, alignment: .top)
-                .opacity(isExpanded ? 1 : 0)
-                .padding(.horizontal, 2)
-                .clipped()
-                .padding(.horizontal, -2)
-                .padding(.top, isExpanded ? 12 : 0)
-                .allowsHitTesting(isExpanded)
-                .accessibilityHidden(!isExpanded)
+            if isExpanded {
+                chart(language: language)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 12)
+                    .transition(.opacity)
+            }
         }
-        .onAppear(perform: reload)
-        .onReceive(refresher.$generation.dropFirst()) { _ in reload() }
+        .accessibilityIdentifier("activity-calendar")
+        .onAppear { reload() }
+        .onValueChange(of: isActive && isExpanded) {
+            guard isActive, isExpanded else { pause(); return }
+            if loadedGeneration != refresher.generation || data?.isCurrent() != true { reload() }
+        }
+        .onDisappear(perform: pause)
+        .onReceive(refresher.$generation.dropFirst()) { reload(generation: $0) }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in reload() }
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in reload() }
     }
 
     private var header: some View {
-        Button {
-            isExpanded.toggle()
-        } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(L10n.tr("活跃日历")).font(.headline)
-                    Text(dateRangeTitle)
-                        .font(.subheadline)
+        HStack(spacing: 12) {
+            Button {
+                keyboardDay = nil
+                withAnimation(reduceMotion ? nil : WorkspaceMotion.branchChange) { isExpanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(L10n.tr("活跃日历")).font(.system(size: 15, weight: .semibold))
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded ? 0 : -90))
                 }
-                Spacer()
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .rotationEffect(.degrees(isExpanded ? 0 : -90))
+                .frame(height: 26).contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(isExpanded ? L10n.tr("收起活跃日历") : L10n.tr("展开活跃日历"))
-        .accessibilityValue(isExpanded ? L10n.tr("已展开") : L10n.tr("已收起"))
-        .overlay(alignment: .trailing) {
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityLabel(isExpanded ? L10n.tr("收起活跃日历") : L10n.tr("展开活跃日历"))
+            .accessibilityValue(isExpanded ? L10n.tr("已展开") : L10n.tr("已收起"))
+            ViewThatFits(in: .horizontal) {
+                Text(dateRangeTitle)
+                Text(L10n.tr("每日按键次数"))
+            }
+            .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
             if isExpanded {
+                if isActive, let keyboardDay {
+                    Button(L10n.tr("选择此日期")) {
+                        self.keyboardDay = nil
+                        onSelectDay(keyboardDay)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                } else {
+                    Text(L10n.tr("在日历上选择要查看的日期"))
+                        .font(.caption).foregroundStyle(.secondary).fixedSize()
+                }
                 Picker(L10n.tr("选择年份"), selection: selection) {
                     Text(L10n.tr("最近一年")).tag(CalendarHeatmapPeriod.rollingYear)
                     ForEach(data?.years ?? [], id: \.self) { year in
@@ -84,8 +102,7 @@ struct CalendarHeatmapView: View {
                 .labelsHidden()
                 .pickerStyle(.menu)
                 .frame(width: 116)
-                .padding(.trailing, 30)
-                .transition(.opacity)
+                .disabled(data == nil)
             }
         }
     }
@@ -99,26 +116,29 @@ struct CalendarHeatmapView: View {
 
     private var selection: Binding<CalendarHeatmapPeriod> {
         Binding(get: { data?.period ?? .rollingYear }, set: { period in
+            keyboardDay = nil
             let next = data?.selecting(period)
             withAnimation(reduceMotion ? nil : WorkspaceMotion.detailChange) { data = next }
         })
     }
 
     private func chart(language: AppLanguage) -> some View {
-        let scale = CalendarHeatmapScale(counts: data?.days.map(\.count) ?? [])
         let colors = colorScheme == .dark ? Self.darkColors : Self.lightColors
         return VStack(alignment: .leading, spacing: 11) {
             if let data {
-                CalendarHeatmapGrid(data: data, scale: scale, colors: colors, language: language)
+                CalendarHeatmapGrid(isActive: isActive, data: data, colors: colors, language: language,
+                                    selectedDay: selectedDay.map { Calendar.current.startOfDay(for: $0) },
+                                    keyboardDay: $keyboardDay, onSelectDay: onSelectDay)
                     .id(data.period)
                     .transition(reduceMotion ? .identity : .opacity)
             } else {
                 Color.clear.aspectRatio(53.0 / 7, contentMode: .fit)
                     .padding(.leading, 30).padding(.top, 16)
             }
-            footer(scale: scale, colors: colors)
+            footer(scale: data?.scale ?? CalendarHeatmapScale(counts: []), colors: colors)
         }
         .opacity(data == nil ? 0 : 1)
+        .overlay { if data == nil { ProgressView().controlSize(.small) } }
         .accessibilityLabel(dateRangeTitle)
     }
 
@@ -151,28 +171,40 @@ struct CalendarHeatmapView: View {
         .foregroundStyle(.secondary)
     }
 
-    private func reload() {
-        guard !isReloading else {
+    private func pause() {
+        keyboardDay = nil
+        refresh?.cancel()
+        refresh = nil
+        refreshPending = false
+    }
+
+    private func reload(generation: Int? = nil) {
+        guard isActive, isExpanded else { return }
+        guard refresh == nil else {
             refreshPending = true
             return
         }
-        isReloading = true
-        let repo = repo
-        let requested = data?.period ?? .rollingYear
-        Task {
+        let previous = data
+        let generation = generation ?? refresher.generation
+        refresh = Task {
+            guard !Task.isCancelled else { return }
             let loaded = await Task.detached(priority: .utility) {
-                CalendarHeatmapData(counts: repo.dailyCounts(), period: requested)
+                let counts = StatsRepository().dailyCounts()
+                return previous?.refreshed(counts: counts) ?? CalendarHeatmapData(counts: counts)
             }.value
+            guard !Task.isCancelled else { return }
             // A menu selection made during the query wins over the captured one.
-            let current = data?.period ?? .rollingYear
+            let current = data?.period ?? loaded.periodForOpening(selectedDay: selectedDay)
             let result: CalendarHeatmapData
             if case .year(let year) = current, !loaded.years.contains(year) {
                 result = loaded.selecting(.rollingYear)
             } else {
                 result = loaded.selecting(current)
             }
+            if data?.days.first?.date != result.days.first?.date { keyboardDay = nil }
             if data != result { data = result }
-            isReloading = false
+            loadedGeneration = generation
+            refresh = nil
             if refreshPending {
                 refreshPending = false
                 reload()
@@ -181,11 +213,16 @@ struct CalendarHeatmapView: View {
     }
 }
 
-private struct CalendarHeatmapGrid: View {
+struct CalendarHeatmapGrid: View {
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+    let isActive: Bool
     let data: CalendarHeatmapData
-    let scale: CalendarHeatmapScale
     let colors: [Color]
     let language: AppLanguage
+    let selectedDay: Date?
+    @Binding var keyboardDay: Date?
+    let onSelectDay: (Date) -> Void
 
     private var weekCount: Int { data.weekCount }
     private var weekdayNames: [String] {
@@ -212,27 +249,44 @@ private struct CalendarHeatmapGrid: View {
                     .offset(x: layout.center(for: label.column * 7).x - layout.size / 2, y: -16)
                     .accessibilityHidden(true)
             }
-            ForEach(data.days.indices, id: \.self) { index in
-                let day = data.days[index]
+            CalendarHeatmapCells(data: data, colors: colors)
+                .equatable()
+                .accessibilityHidden(true)
+            if let index = data.days.firstIndex(where: { selectedDay == nil ? $0.isToday : $0.date == selectedDay }),
+               index < data.elapsedDays {
                 let cell = RoundedRectangle(cornerRadius: layout.radius, style: .continuous)
-                Group {
-                    if day.isFuture {
-                        cell.strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.75)
-                            .accessibilityHidden(true)
+                ZStack {
+                    if selectedDay != nil {
+                        cell.strokeBorder(Color.accentColor, lineWidth: 2).padding(-1.5)
+                        cell.strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1)
                     } else {
-                        cell.fill(colors[scale.level(for: day.count)])
-                            .overlay {
-                                if day.isToday {
-                                    cell.strokeBorder(colors[4], lineWidth: 1.25).padding(-2)
-                                }
-                            }
-                            .accessibilityLabel(L10n.tr("\(day.dateKey)\(day.isToday ? L10n.tr("，今天") : "")，\(day.count) 次按键"))
+                        cell.strokeBorder(colors[4], lineWidth: 1.25).padding(-2)
                     }
                 }
                 .frame(width: layout.size, height: layout.size)
                 .position(layout.center(for: index + data.firstWeekday))
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
             }
-            CalendarHeatmapHover(data: data, layout: layout)
+            if isActive {
+                CalendarHeatmapHover(data: data, layout: layout, selectedDay: selectedDay,
+                                     keyboardDay: $keyboardDay, onSelectDay: onSelectDay)
+                    .transition(.identity)
+                if voiceOver || switchControl {
+                    // Keep individual day actions in the same positions as the visual cells.
+                    ForEach(0..<data.elapsedDays, id: \.self) { index in
+                        let day = data.days[index]
+                        Color.clear
+                            .frame(width: layout.size, height: layout.size)
+                            .position(layout.center(for: index + data.firstWeekday))
+                            .allowsHitTesting(false)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityAddTraits(selectedDay == day.date ? [.isButton, .isSelected] : [.isButton])
+                            .accessibilityAction { onSelectDay(day.date) }
+                            .accessibilityLabel(L10n.tr("\(day.dateKey)\(day.isToday ? L10n.tr("，今天") : "")，\(day.count) 次按键"))
+                    }
+                }
+            }
         }
         .aspectRatio(CGFloat(weekCount) / 7, contentMode: .fit)
         .font(.system(size: 10))
@@ -242,28 +296,93 @@ private struct CalendarHeatmapGrid: View {
     }
 }
 
+/// One drawing pass per color, independent of hover, focus and selection.
+private struct CalendarHeatmapCells: View, Equatable {
+    let data: CalendarHeatmapData
+    let colors: [Color]
+
+    var body: some View {
+        Canvas { context, size in
+            let layout = CalendarHeatmapLayout(width: size.width, weeks: data.weekCount)
+            guard layout.size > 0 else { return }
+            let corner = CGSize(width: layout.radius, height: layout.radius)
+            var levels = Array(repeating: Path(), count: colors.count)
+            var future = Path()
+            for (index, day) in data.days.enumerated() {
+                let rect = layout.rect(for: index + data.firstWeekday)
+                if day.isFuture {
+                    future.addRoundedRect(in: rect.insetBy(dx: 0.375, dy: 0.375), cornerSize: corner)
+                } else {
+                    levels[data.scale.level(for: day.count)].addRoundedRect(in: rect, cornerSize: corner)
+                }
+            }
+            for level in levels.indices where !levels[level].isEmpty {
+                context.fill(levels[level], with: .color(colors[level]))
+            }
+            context.stroke(future, with: .color(Color.primary.opacity(0.07)), lineWidth: 0.75)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 /// One tracking area covers the gutters, so moving across a row never flashes
 /// an empty tooltip or rebuilds the grid of accessibility elements.
 private struct CalendarHeatmapHover: View {
     let data: CalendarHeatmapData
     let layout: CalendarHeatmapLayout
+    let selectedDay: Date?
+    @Binding var keyboardDay: Date?
+    let onSelectDay: (Date) -> Void
     @State private var hoveredIndex: Int?
+    @FocusState private var focused: Bool
+
+    private func index(at point: CGPoint) -> Int? {
+        layout.index(at: point, dayCount: data.elapsedDays, firstWeekday: data.firstWeekday)
+    }
+
+    private func move(_ direction: MoveCommandDirection) {
+        guard focused else { return }
+        let step: Int
+        switch direction {
+        case .left: step = -7
+        case .right: step = 7
+        case .up: step = -1
+        case .down: step = 1
+        default: return
+        }
+        hoveredIndex = nil
+        keyboardDay = data.movedDay(from: keyboardDay ?? selectedDay, by: step)
+    }
 
     var body: some View {
         GeometryReader { proxy in
-            Color.clear.contentShape(Rectangle())
-                .onContinuousHover { phase in
-                    switch phase {
-                    case .active(let point):
-                        let next = layout.index(at: point, dayCount: data.elapsedDays, firstWeekday: data.firstWeekday)
-                        if hoveredIndex != next { hoveredIndex = next }
-                    case .ended:
-                        hoveredIndex = nil
-                    }
+            CalendarGridTarget(index: index) { picked in
+                focused = true
+                keyboardDay = nil
+                onSelectDay(data.days[picked].date)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+            .focusable()
+            .focused($focused)
+            .modifier(WorkspaceSelectionFocusAppearance())
+            .onMoveCommand(perform: move)
+            .onValueChange(of: focused) {
+                if !focused { keyboardDay = nil }
+            }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point):
+                    if keyboardDay != nil { keyboardDay = nil }
+                    let next = index(at: point)
+                    if hoveredIndex != next { hoveredIndex = next }
+                case .ended:
+                    hoveredIndex = nil
                 }
-                .onValueChange(of: proxy.frame(in: .global)) { hoveredIndex = nil }
-                .onValueChange(of: data.days.first?.date) { hoveredIndex = nil }
-            if let index = hoveredIndex, index < data.elapsedDays {
+            }
+            .onValueChange(of: proxy.frame(in: .global)) { hoveredIndex = nil }
+            .onValueChange(of: data.days.first?.date) { hoveredIndex = nil }
+            if let index = hoveredIndex ?? data.days.firstIndex(where: { $0.date == keyboardDay }),
+               index < data.elapsedDays {
                 let cellIndex = index + data.firstWeekday
                 RoundedRectangle(cornerRadius: layout.radius, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.8), lineWidth: 1.2)
@@ -300,6 +419,41 @@ private struct CalendarHeatmapHover: View {
     }
 }
 
+/// A single hit target for the entire year. Clicks that end on another day
+/// (or outside the grid) are cancelled, including while the view scrolls.
+private struct CalendarGridTarget: NSViewRepresentable {
+    let index: (CGPoint) -> Int?
+    let select: (Int) -> Void
+
+    func makeNSView(context: Context) -> Target { Target() }
+
+    func updateNSView(_ view: Target, context: Context) {
+        view.index = index
+        view.select = select
+    }
+
+    final class Target: NSView {
+        var index: ((CGPoint) -> Int?)?
+        var select: ((Int) -> Void)?
+        private var pressed: Int?
+
+        override var isFlipped: Bool { true }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func mouseDown(with event: NSEvent) {
+            pressed = index?(convert(event.locationInWindow, from: nil))
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            defer { pressed = nil }
+            if let pressed, pressed == index?(convert(event.locationInWindow, from: nil)) {
+                select?(pressed)
+            }
+        }
+    }
+}
+
 /// Use the same grid for drawing, hover hit testing and tooltip placement.
 struct CalendarHeatmapLayout {
     let width: CGFloat
@@ -310,6 +464,11 @@ struct CalendarHeatmapLayout {
 
     func center(for index: Int) -> CGPoint {
         CGPoint(x: (CGFloat(index / 7) + 0.5) * pitch, y: (CGFloat(index % 7) + 0.5) * pitch)
+    }
+
+    func rect(for index: Int) -> CGRect {
+        let center = center(for: index)
+        return CGRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size)
     }
 
     func index(at point: CGPoint, dayCount: Int, firstWeekday: Int = 0) -> Int? {

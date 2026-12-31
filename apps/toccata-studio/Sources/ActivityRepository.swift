@@ -45,6 +45,36 @@ final class ActivityRepository {
         }
     }
 
+    /// Read keyboard activity and the full app distribution from the same daily summaries.
+    func dashboard(
+        range: ActivityRange, now: Date = Date(),
+        liveEvents: [ActivityKeyEvent] = [], liveConnected: Bool = false
+    ) -> (activity: ActivitySnapshot, apps: [AppRank]) {
+        if let cached = try? DailyStatisticsCache.shared(for: url).dashboard(
+            range: range, now: now, calendar: calendar, policy: policy,
+            liveEvents: liveEvents, liveConnected: liveConnected
+        ) {
+            return cached
+        }
+
+        // Keep exact SQL reads consistent across a collector flush. A missing app
+        // column on a legacy database must leave the keyboard results available.
+        func read(_ database: Database?) -> (activity: ActivitySnapshot, apps: [AppRank]) {
+            let activity = uncachedSnapshot(range: range, now: now, liveEvents: liveEvents,
+                                            liveConnected: liveConnected, database: database)
+            let apps = try? StatsRepository(url: url, policy: policy).uncachedTopApps(
+                interval: range.interval(now: now, calendar: calendar), limit: .max, now: now, database: database
+            )
+            return (activity, apps ?? [])
+        }
+        do {
+            let database = try Database(url: url)
+            return try database.readSnapshot { read(database) }
+        } catch {
+            return read(nil)
+        }
+    }
+
     func snapshot(
         range: ActivityRange, now: Date = Date(),
         liveEvents: [ActivityKeyEvent] = [], liveConnected: Bool = false, database: Database? = nil

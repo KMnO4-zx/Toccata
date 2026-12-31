@@ -288,6 +288,36 @@ final class DailyStatisticsCacheTests: XCTestCase {
         XCTAssertEqual(apps.map(\.keyCount), [1, 1])
     }
 
+    func testDashboardReadsEachDayOnceAndAttributesOnlyPersistedKeysToApps() throws {
+        let fixture = try makeFixture()
+        let now = date(27, hour: 12)
+        let selected = range(date(26), date(27))
+        let start = ms(date(26, hour: 12))
+        try fixture.append((0..<22).map { index in
+            Row(start + Int64(index) * 10_000, key: index, app: "app.\(index)")
+        })
+        let stamp = ms(now) - 10_000
+        let row = Row(stamp, key: 12, app: "app.0")
+        try fixture.append([row, row])
+        let persisted = ActivityKeyEvent(timestampMs: stamp, keycode: 12, kind: 0)
+        let pending = ActivityKeyEvent(timestampMs: stamp + 6_000, keycode: 49, kind: 0)
+        let live = [persisted, pending, pending]
+        let repository = ActivityRepository(url: fixture.sourceURL, policy: policy, calendar: calendar)
+        let cache = DailyStatisticsCache.shared(for: fixture.sourceURL)
+        let dashboard = repository.dashboard(range: selected, now: now, liveEvents: live, liveConnected: true)
+        XCTAssertEqual(cache.diagnostics.daysComputed, 2)
+        XCTAssertEqual(cache.diagnostics.dayCacheHits, 0)
+        assertSnapshotEqual(dashboard.activity, repository.uncachedSnapshot(
+            range: selected, now: now, liveEvents: live, liveConnected: true))
+        XCTAssertEqual(dashboard.activity.keyCount, 24)
+        let stats = StatsRepository(url: fixture.sourceURL, policy: policy)
+        assertRanksEqual(dashboard.apps, try stats.uncachedTopApps(
+            interval: selected.interval(now: now, calendar: calendar), limit: .max, now: now))
+        XCTAssertEqual(dashboard.apps.count, 22)
+        XCTAssertEqual(dashboard.apps.first?.keyCount, 2)
+        XCTAssertEqual(dashboard.apps.reduce(0) { $0 + $1.keyCount }, 23)
+    }
+
     func testCorruptCacheRecoversWithoutAlteringRawSource() throws {
         let fixture = try makeFixture()
         try fixture.append([Row(ms(date(20, hour: 12)), key: 12)])
@@ -325,6 +355,9 @@ final class DailyStatisticsCacheTests: XCTestCase {
         let interval = DateInterval(start: date(20), end: date(21))
         assertRanksEqual(try stats.topApps(interval: interval, now: now, calendar: calendar),
                          try stats.uncachedTopApps(interval: interval, now: now))
+        let dashboard = activity.dashboard(range: selected, now: now)
+        assertSnapshotEqual(dashboard.activity, activity.uncachedSnapshot(range: selected, now: now))
+        assertRanksEqual(dashboard.apps, try stats.uncachedTopApps(interval: interval, now: now))
         var isDirectory: ObjCBool = false
         XCTAssertTrue(FileManager.default.fileExists(atPath: defaultCacheURL.path, isDirectory: &isDirectory))
         XCTAssertTrue(isDirectory.boolValue)

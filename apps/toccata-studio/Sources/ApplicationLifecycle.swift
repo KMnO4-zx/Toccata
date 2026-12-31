@@ -56,8 +56,12 @@ final class ToccataApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         Task { await updateChecker.check() }
         hydrationReminders.start(refresher: refresher)
         coreProcess.start(requestPermission: false)
+        AIActivityStore.shared.refresh()
         healthTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.ensureCaptureIsRunning() }
+            Task { @MainActor in
+                self?.ensureCaptureIsRunning()
+                AIActivityStore.shared.refresh(after: 90)
+            }
         }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main

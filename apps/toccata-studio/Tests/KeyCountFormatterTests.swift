@@ -2,6 +2,25 @@ import XCTest
 @testable import toccata_studio
 
 final class KeyCountFormatterTests: XCTestCase {
+    func testCompactCountsUseExactDigitsBelowOneThousandAndTwoDecimalsFromThere() {
+        XCTAssertEqual(Formatters.compactCount(0), "0")
+        XCTAssertEqual(Formatters.compactCount(999), "999")
+        XCTAssertEqual(Formatters.compactCount(1_000), "1.00K")
+        XCTAssertEqual(Formatters.compactCount(1_000_000), "1.00M")
+        XCTAssertEqual(Formatters.compactCount(1_000_000_000), "1.00B")
+    }
+
+    func testCompactCountsRoundHalfUpAndPromoteAtUnitBoundaries() {
+        XCTAssertEqual(Formatters.compactCount(12_025), "12.03K")
+        XCTAssertEqual(Formatters.compactCount(319_523_008), "319.52M")
+        XCTAssertEqual(Formatters.compactCount(2_359), "2.36K")
+        XCTAssertEqual(Formatters.compactCount(999_994), "999.99K")
+        XCTAssertEqual(Formatters.compactCount(999_995), "1.00M")
+        XCTAssertEqual(Formatters.compactCount(999_994_999), "999.99M")
+        XCTAssertEqual(Formatters.compactCount(999_995_000), "1.00B")
+        XCTAssertEqual(Formatters.compactCount(1_005_000_000), "1.01B")
+    }
+
     func testKeyPercentagesUseAtMostOneDecimalWithoutTrailingZeros() {
         XCTAssertEqual(Formatters.keyPercentage(count: 54, totalCount: 485), "11.1%")
         XCTAssertEqual(Formatters.keyPercentage(count: 9, totalCount: 485), "1.9%")

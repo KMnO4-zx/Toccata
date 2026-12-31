@@ -91,6 +91,10 @@ struct GeneralSettingsView: View {
                     HydrationReminderSettingsView(reminders: reminders, showsTitle: false)
                 }
 
+                settingsCard(L10n.tr("AI 活动"), symbol: "sparkles") {
+                    AISourceSettingsView(store: .shared)
+                }
+
                 settingsCard(L10n.tr("关于"), symbol: "info.circle") {
                     Button(action: openAbout) {
                         HStack(spacing: 12) {

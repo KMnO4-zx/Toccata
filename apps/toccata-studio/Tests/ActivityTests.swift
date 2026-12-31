@@ -25,6 +25,40 @@ final class ActivityTests: XCTestCase {
             liveEvents: liveEvents, liveConnected: connected)
     }
 
+    func testDashboardPresetsKeepThirtyDaysDistinctFromAIMonthsAndLimitedCustomRange() {
+        XCTAssertEqual(ActivityRange.keyboardPresets, [.today, .yesterday, .lastSevenDays, .thisWeek, .lastThirtyDays])
+        XCTAssertEqual(ActivityRange.aiPresets, [.today, .yesterday, .lastSevenDays, .thisWeek, .thisMonth, .rollingMonth])
+        var local = calendar
+        local.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let now = local.date(from: DateComponents(year: 2026, month: 3, day: 20, hour: 12))!
+        let interval = ActivityRange.lastThirtyDays.interval(now: now, calendar: local)
+        XCTAssertEqual(interval.start, local.date(from: DateComponents(year: 2026, month: 2, day: 19)))
+        XCTAssertEqual(interval.end, local.date(from: DateComponents(year: 2026, month: 3, day: 21)))
+        let custom = ActivityRange.custom(CalendarDateRange(start: interval.start, end: now, calendar: local))
+        let limited = custom.interval(now: now, calendar: local)
+        XCTAssertEqual(local.dateComponents([.day], from: limited.start, to: limited.end).day, 14)
+    }
+
+    func testDashboardCalendarDrillDownReturnsToOriginalPeriodAndResetsTimeline() {
+        var selection = ActivityDashboardSelection(range: .lastThirtyDays)
+        selection.timeline = .range(.lastSevenDays)
+        XCTAssertEqual(selection.timelineRange, .lastSevenDays)
+        XCTAssertEqual(selection.range, .lastThirtyDays)
+        selection.inspect(date())
+        selection.inspect(date(2026, 10, 17))
+        let day = date(2026, 10, 17)
+        XCTAssertEqual(selection.range, .custom(CalendarDateRange(start: day, end: day)))
+        XCTAssertEqual(selection.timeline, .followRange)
+        XCTAssertEqual(selection.timelineRange, selection.range)
+        XCTAssertEqual(selection.returnRange, .lastThirtyDays)
+        selection.restore()
+        XCTAssertEqual(selection, ActivityDashboardSelection(range: .lastThirtyDays))
+        selection.inspect(day)
+        selection.timeline = .range(.yesterday)
+        selection.select(.thisWeek)
+        XCTAssertEqual(selection, ActivityDashboardSelection(range: .thisWeek))
+    }
+
     func testSeparatedPressesDoNotBridgeUncoveredPauses() {
         let result = snapshot([
             event(0, kind: 0), event(100, kind: 1, hold: 100),

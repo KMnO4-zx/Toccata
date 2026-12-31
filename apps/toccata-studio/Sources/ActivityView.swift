@@ -1,202 +1,250 @@
+import Combine
 import SwiftUI
 
+struct ActivityDashboardSelection: Equatable {
+    var range: ActivityRange
+    var timeline: ActivityTimelineSelection = .followRange
+    private(set) var returnRange: ActivityRange?
+
+    init(range: ActivityRange) { self.range = range }
+
+    var timelineRange: ActivityRange {
+        if case .range(let override) = timeline { return override }
+        return range
+    }
+
+    mutating func select(_ range: ActivityRange) {
+        self = Self(range: range)
+    }
+
+    mutating func inspect(_ day: Date) {
+        // Browsing several days should still return to the original period in one click.
+        if returnRange == nil { returnRange = range }
+        range = .custom(CalendarDateRange(start: day, end: day))
+        timeline = .followRange
+    }
+
+    mutating func restore() {
+        if let returnRange { select(returnRange) }
+    }
+}
+
+@MainActor
 struct ActivityView: View {
     @ObservedObject private var interfaceLanguage = LanguageSettings.shared
     @EnvironmentObject private var refresher: LiveRefresher
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let repository = ActivityRepository()
-    private let timelineSummaryWidth: CGFloat = 200
-    private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-    @State private var range: ActivityRange = .today
-    @State private var displayedRange: ActivityRange = .today
+    @Environment(\.workspacePageActive) private var isActive
+    @State private var selection: ActivityDashboardSelection
+    @State private var displayed: ActivityDashboardSelection
     @State private var snapshot = ActivitySnapshot()
-    @State private var timelineSelection: ActivityTimelineSelection = .followRange
-    @State private var displayedTimelineRange: ActivityRange = .today
     @State private var timelineSnapshot = ActivitySnapshot()
-    @State private var showsRangeCalendar = false
-    @State private var showsTimelineCalendar = false
+    @State private var distribution = AppUsageDistribution(apps: [])
+    @State private var identities: [String: ApplicationIdentityCache.Identity] = [:]
     @State private var loadedDay = Calendar.current.startOfDay(for: Date())
-    @State private var isReloading = false
+    @State private var hasLoaded = false
+    @State private var loadedGeneration: Int?
+    @State private var reloadTask: Task<Void, Never>?
     @State private var refreshPending = false
-    @State private var hoveredBucketID: Int64?
+    @State private var showProgress = false
+    @State private var showsRangeCalendar = false
+    @State private var showsCalculation = false
     @State private var showsShare = false
-    @State private var shareRange: ActivityRange = .today
     @State private var shareReferenceDate = Date()
 
     init(initialRange: ActivityRange = .today) {
-        _range = State(initialValue: initialRange)
-        _displayedRange = State(initialValue: initialRange)
-        _displayedTimelineRange = State(initialValue: initialRange)
+        let initial = ActivityDashboardSelection(range: initialRange)
+        _selection = State(initialValue: initial)
+        _displayed = State(initialValue: initial)
     }
+
+    private var interval: DateInterval { displayed.range.interval(now: loadedDay, calendar: .current) }
+
+    private var dates: CalendarDateRange {
+        CalendarDateRange(start: interval.start, end: interval.end.addingTimeInterval(-1))
+    }
+
+    private var updating: Bool { !hasLoaded || selection != displayed }
 
     var body: some View {
         let _ = interfaceLanguage.language
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                header
-                summaryCards
-                    .id(displayedRange)
-                    .transition(contentTransition)
-                keyboardSection
-                    .id(displayedRange)
-                    .transition(contentTransition)
-                timeline
-                calculationNote
+        StableWidthScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                header.unredacted()
+                summary
+                AppUsageDistributionView(distribution: distribution, identities: identities, interval: interval)
+                    .dashboardCard()
+                CalendarHeatmapView(refresher: refresher, isActive: isActive, selectedDay: dates.start == dates.end ? dates.start : nil) { day in
+                    selection.inspect(day)
+                }
+                .dashboardCard()
+                .unredacted()
+                if hasLoaded {
+                    ActivityTimelineView(snapshot: timelineSnapshot, range: displayed.timelineRange,
+                                         selection: $selection.timeline, referenceDate: loadedDay)
+                        .dashboardCard()
+                        .zIndex(1)
+                    keyboardSection.dashboardCard()
+                } else {
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(Color.primary.opacity(0.04))
+                        .frame(height: 104)
+                        .accessibilityHidden(true)
+                }
             }
+            .redacted(reason: hasLoaded ? [] : .placeholder)
             .padding(28)
             .frame(maxWidth: 1120, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .background(TaskScrollerStyle())
-        .onAppear(perform: reload)
-        .onValueChange(of: range) {
-            hoveredBucketID = nil
-            reload()
-        }
-        .onValueChange(of: timelineSelection) {
-            hoveredBucketID = nil
-            reload()
-        }
-        .onValueChange(of: timelineSnapshot.days.map(\.id)) { hoveredBucketID = nil }
-        .onDisappear { hoveredBucketID = nil }
-        .onReceive(refresher.$generation.dropFirst()) { _ in reload() }
-        .onReceive(clock) { now in
-            let keyIsHeld = refresher.isConnected && !ActivityCalculator.openLiveKeys(refresher.liveEvents).isEmpty
-            if keyIsHeld || !Calendar.current.isDate(now, inSameDayAs: loadedDay) {
-                reload()
+        .task(id: isActive) {
+            guard isActive else {
+                stopRefreshing()
+                showsShare = false
+                showsCalculation = false
+                showsRangeCalendar = false
+                return
             }
+            if updating || loadedGeneration != refresher.generation || needsClockRefresh { reload() }
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+                if needsClockRefresh { reload() }
+            }
+        }
+        .onDisappear(perform: stopRefreshing)
+        .onValueChange(of: selection) { reload() }
+        .onReceive(refresher.$generation.dropFirst()) { reload(generation: $0) }
+        .task(id: isActive && updating) {
+            guard isActive && updating else { showProgress = false; return }
+            do { try await Task.sleep(nanoseconds: 180_000_000) } catch { return }
+            if !Task.isCancelled { showProgress = true }
         }
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(L10n.tr("键盘活跃"))
-                        .font(.system(size: 28, weight: .bold))
-                    Text(L10n.tr("看看专注发生在什么时候。"))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 14) {
+                Text(L10n.tr("键盘与应用")).font(.system(size: 28, weight: .bold))
+                Spacer(minLength: 4)
+                if showProgress {
+                    ProgressView().controlSize(.small).accessibilityLabel(L10n.tr("正在更新所选时段"))
                 }
-                Spacer(minLength: 20)
-                CaptureStatusView(connectedText: L10n.tr("正在记录键盘活动"))
-                    .font(.subheadline)
-                    .padding(.top, 7)
+                shareButton
             }
-            HStack(spacing: 12) {
-                Text(L10n.tr("时间范围")).font(.subheadline).foregroundStyle(.secondary)
-                HStack(spacing: 2) {
-                    ForEach(ActivityRange.allCases) { option in
-                        rangeButton(option.rawValue, selected: range == option) { range = option }
-                    }
-                    rangeButton(L10n.tr("自定义时段"), selected: isCustomRange) { showsRangeCalendar = true }
-                        .popover(isPresented: $showsRangeCalendar, arrowEdge: .bottom) {
-                            CalendarDateRangePicker(
-                                initialRange: calendarDates(for: range, relativeTo: Date()),
-                                referenceDate: Date(),
-                                onCancel: { showsRangeCalendar = false },
-                                onApply: { dates in
-                                    range = .custom(dates)
-                                    showsRangeCalendar = false
-                                }
-                            )
+            HStack(spacing: 14) {
+                rangeSelector
+                Text(dateLabel).foregroundStyle(.secondary).font(.callout.monospacedDigit())
+                    .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
+                if displayed.returnRange != nil {
+                    Button { selection.restore() } label: {
+                        ViewThatFits(in: .horizontal) {
+                            Label(L10n.tr("返回原时段"), systemImage: "arrow.uturn.backward").fixedSize()
+                            Image(systemName: "arrow.uturn.backward").frame(width: 24, height: 24)
                         }
-                }
-                .padding(3)
-                .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
-                .animation(reduceMotion ? nil : WorkspaceMotion.pageChange, value: range)
-                ProgressView()
-                    .controlSize(.small)
-                    .opacity(isChangingRange ? 1 : 0)
-                    .accessibilityHidden(!isChangingRange)
-                    .accessibilityLabel(L10n.tr("正在更新所选时段"))
-                Spacer(minLength: 0)
-                Button {
-                    shareRange = range
-                    shareReferenceDate = Date()
-                    showsShare = true
-                } label: {
-                    Label(L10n.tr("分享"), systemImage: "square.and.arrow.up")
-                        .font(.system(size: 12, weight: .medium))
-                        .padding(.horizontal, 12).padding(.vertical, 7)
-                        .foregroundStyle(Color.accentColor)
-                        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("activity-share")
-                .help(L10n.tr("分享所选时段的键盘活动与常用应用"))
-                .popover(isPresented: $showsShare, arrowEdge: .bottom) {
-                    ActivitySharePopover(range: shareRange, referenceDate: shareReferenceDate,
-                                         onClose: { showsShare = false })
+                    }
+                    .accessibilityLabel(L10n.tr("返回原时段"))
+                    .buttonStyle(.plain).font(.callout).foregroundStyle(Color.accentColor)
+                    .help(L10n.tr("返回原时段"))
+                    .transition(.opacity)
                 }
             }
-            Text(dateDescription(for: displayedRange))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
         }
+        .unredacted()
     }
 
-    private var contentTransition: AnyTransition {
-        reduceMotion ? .identity : WorkspaceMotion.pageTransition
-    }
-
-    private var isCustomRange: Bool {
-        if case .custom = range { return true }
-        return false
-    }
-
-    private var requestedTimelineRange: ActivityRange {
-        switch timelineSelection {
-        case .followRange: return range
-        case .range(let selectedRange): return selectedRange
-        }
-    }
-
-    private var isChangingRange: Bool {
-        isReloading && (range != displayedRange || requestedTimelineRange != displayedTimelineRange || snapshot.days.isEmpty)
-    }
-
-    private func rangeButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                .lineLimit(1)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .foregroundStyle(selected ? Color.white : Color.primary)
-                .background(selected ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-                .contentShape(Rectangle())
+    private var shareButton: some View {
+        Button {
+            shareReferenceDate = Date()
+            showsShare = true
+        } label: {
+            Label(L10n.tr("分享"), systemImage: "square.and.arrow.up")
+                .font(.callout.weight(.medium))
+                .padding(.horizontal, 12).frame(height: 30)
+                .foregroundStyle(Color.accentColor)
+                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
-    }
-
-    private var summaryCards: some View {
-        HStack(alignment: .top, spacing: 14) {
-            metric(title: L10n.tr("键盘活跃时间"), value: Formatters.duration(ms: snapshot.activeMs), hint: L10n.tr("合并连续输入与按住区间"))
-            metric(title: L10n.tr("按键次数"), value: snapshot.keyCount.formatted(), hint: L10n.tr("包含修饰键，过滤长按重复"))
-            metric(title: L10n.tr("语音输出估算 · Fn"), value: Formatters.duration(ms: snapshot.fnMs), hint: L10n.tr("按 Fn 累计按住时间估算"))
+        .disabled(updating)
+        .accessibilityIdentifier("activity-share")
+        .help(L10n.tr("分享所选时段的键盘活动与常用应用"))
+        .popover(isPresented: $showsShare, arrowEdge: .bottom) {
+            ActivitySharePopover(range: displayed.range, referenceDate: shareReferenceDate,
+                                 onClose: { showsShare = false })
         }
     }
 
-    private func metric(title: String, value: String, hint: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            StatCard(title: title, value: value)
-            Text(hint)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .padding(.leading, 5)
-                .lineLimit(2)
+    private var rangeSelector: some View {
+        let draft = dates.limitedCustomRange()
+        let custom = ActivityRange.custom(draft)
+        let binding = Binding<ActivityRange>(
+            get: { if case .custom = selection.range { return custom }; return selection.range },
+            set: { option in
+                if case .custom = option { showsRangeCalendar = true }
+                else { selection.select(option) }
+            })
+        return WorkspaceSegmentedControl(title: L10n.tr("时间范围"), selection: binding,
+                                         options: ActivityRange.keyboardPresets + [custom],
+                                         optionTitle: { $0 == .lastSevenDays ? L10n.tr("近 7 天") : $0.rawValue })
+            .popover(isPresented: $showsRangeCalendar, arrowEdge: .bottom) {
+                CalendarDateRangePicker(initialRange: draft, referenceDate: Date(),
+                    onCancel: { showsRangeCalendar = false },
+                    onApply: { dates in
+                        selection.select(.custom(dates.limitedCustomRange()))
+                        showsRangeCalendar = false
+                    })
+            }
+    }
+
+    private var dateLabel: String {
+        if dates.start == dates.end {
+            return dates.start.formatted(.dateTime.year().month().day().weekday().locale(L10n.locale))
+        }
+        return (dates.start..<dates.end).formatted(.interval.year().month().day().locale(L10n.locale))
+    }
+
+    private var summary: some View {
+        HStack(spacing: 24) {
+            metric(L10n.tr("键盘活跃时间"), value: Formatters.duration(ms: snapshot.activeMs),
+                   hint: L10n.tr("合并连续输入与按住区间"), showsInfo: true)
+            Divider()
+            metric(L10n.tr("按键次数"), value: snapshot.keyCount.formatted(),
+                   hint: L10n.tr("包含修饰键，过滤长按重复"))
+            Divider()
+            metric(L10n.tr("语音输出估算 · Fn"), value: Formatters.duration(ms: snapshot.fnMs),
+                   hint: L10n.tr("按 Fn 累计按住时间估算"))
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 20).padding(.vertical, 14)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func metric(_ title: String, value: String, hint: String, showsInfo: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text(title)
+                if showsInfo {
+                    Button { showsCalculation.toggle() } label: {
+                        Image(systemName: "info.circle")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.tr("关于这些数字"))
+                    .popover(isPresented: $showsCalculation) { calculationNote.frame(width: 320).padding(16) }
+                }
+            }
+            .font(.callout.weight(.medium)).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 25, weight: .semibold).monospacedDigit())
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .contentTransition(.numericText())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .help(hint)
     }
 
     private var keyboardSection: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            KeyboardActivityHeader(title: keyboardTitle, totalCount: snapshot.keyCount, counts: snapshot.keyCounts)
+        VStack(alignment: .leading, spacing: 12) {
+            KeyboardActivityHeader(title: L10n.tr("键盘热力图"), totalCount: snapshot.keyCount, counts: snapshot.keyCounts)
             LiveKeyboardHeatmapView(counts: snapshot.keyCounts, totalCount: snapshot.keyCount,
                                     fnMs: snapshot.fnMs, periodDescription: keyboardPeriodDescription)
                 .frame(maxWidth: 700)
@@ -208,247 +256,10 @@ struct ActivityView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(22)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.055)))
-    }
-
-    private var timeline: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(L10n.tr("活跃时间线"))
-                        .font(.headline)
-                    Text(L10n.tr("每格 15 分钟，颜色越深表示活跃时间越长"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                HStack(spacing: 5) {
-                    Text(L10n.tr("少"))
-                    ForEach(0..<5) { level in
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(bucketColor(fraction: Double(level) / 4))
-                            .frame(width: 11, height: 11)
-                    }
-                    Text(L10n.tr("多"))
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel(L10n.tr("图例：颜色由浅到深表示活跃时间由少到多"))
-            }
-
-            timelineControls
-            timelineRows
-                .id(displayedTimelineRange)
-                .transition(contentTransition)
-        }
-        .padding(22)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.055)))
-        .overlayPreferenceValue(ActivityTimelineBoundsKey.self) { bounds in
-            GeometryReader { proxy in
-                if let day = timelineSnapshot.days.first(where: { $0.buckets.contains { $0.id == hoveredBucketID } }),
-                   let index = day.buckets.firstIndex(where: { $0.id == hoveredBucketID }),
-                   let anchor = bounds[day.id] {
-                    let strip = proxy[anchor]
-                    let width = min(240, max(0, proxy.size.width - 24))
-                    let height: CGFloat = 132
-                    let pitch = (strip.width + 2) / CGFloat(day.buckets.count)
-                    let midpoint = strip.minX + pitch * (CGFloat(index) + 0.5) - 1
-                    let x = min(max(midpoint, width / 2 + 12), proxy.size.width - width / 2 - 12)
-                    let above = strip.minY - height / 2 - 10
-                    let below = strip.maxY + height / 2 + 10
-                    let preferredY = above >= height / 2 + 12 || below > proxy.size.height - height / 2 - 12 ? above : below
-                    let y = min(max(preferredY, height / 2 + 12), proxy.size.height - height / 2 - 12)
-                    bucketTooltip(day.buckets[index], day: day.date)
-                        .frame(width: width, height: height)
-                        .position(x: x, y: y)
-                        .accessibilityHidden(true)
-                }
-                // A stationary pointer must not leave a stale tooltip behind
-                // when the chart moves during scrolling or window resizing.
-                Color.clear
-                    .onValueChange(of: proxy.frame(in: .global)) { hoveredBucketID = nil }
-            }
-            .allowsHitTesting(false)
-        }
-        .onHover { inside in if !inside { hoveredBucketID = nil } }
-    }
-
-    private var timelineControls: some View {
-        HStack(spacing: 2) {
-            rangeButton(L10n.tr("跟随范围"), selected: timelineSelection == .followRange) { timelineSelection = .followRange }
-            ForEach(ActivityRange.allCases) { option in
-                rangeButton(option.rawValue, selected: timelineSelection == .range(option)) {
-                    timelineSelection = .range(option)
-                }
-            }
-            rangeButton(L10n.tr("自定义时段"), selected: isTimelineCustomRange) { showsTimelineCalendar = true }
-                .popover(isPresented: $showsTimelineCalendar, arrowEdge: .bottom) {
-                    CalendarDateRangePicker(
-                        initialRange: calendarDates(for: requestedTimelineRange, relativeTo: Date()),
-                        referenceDate: Date(),
-                        onCancel: { showsTimelineCalendar = false },
-                        onApply: { dates in
-                            timelineSelection = .range(.custom(dates))
-                            showsTimelineCalendar = false
-                        }
-                    )
-                }
-        }
-        .padding(3)
-        .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9))
-        .animation(reduceMotion ? nil : WorkspaceMotion.pageChange, value: timelineSelection)
-    }
-
-    private var isTimelineCustomRange: Bool {
-        if case .range(.custom) = timelineSelection { return true }
-        return false
-    }
-
-    private var timelineRows: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(dateDescription(for: displayedTimelineRange))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-            VStack(spacing: 14) {
-                HStack(spacing: 12) {
-                    Text(L10n.tr("日期")).frame(width: 70, alignment: .leading)
-                    hourLabels
-                    Text(L10n.tr("活跃 / 按键 / Fn")).frame(width: timelineSummaryWidth, alignment: .trailing)
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-                ForEach(timelineSnapshot.days) { day in
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(day.date, format: .dateTime.month(.twoDigits).day(.twoDigits))
-                                .font(.system(.callout, design: .rounded).weight(.medium))
-                            Text(Calendar.current.isDateInToday(day.date) ? L10n.tr("今天") : weekday(day.date))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(width: 70, alignment: .leading)
-
-                        timelineBuckets(for: day)
-
-                        VStack(alignment: .trailing, spacing: 4) {
-                            Text(Formatters.duration(ms: day.activeMs))
-                                .font(.system(.callout, design: .rounded).weight(.semibold))
-                            Text("\(L10n.tr("\(day.keyCount.formatted()) 次按键")) · Fn \(Formatters.duration(ms: day.fnMs))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(width: timelineSummaryWidth, alignment: .trailing)
-                    }
-                }
-            }
-
-            if timelineSnapshot.keyCount == 0 && timelineSnapshot.activeMs == 0 {
-                Label(timelineSnapshot.errorMessage == nil ? L10n.tr("这段时间还没有键盘活动。任务可以照常记在收集箱。") : L10n.tr("暂无可读取的键盘记录。采集服务运行后，这里会自动更新。"), systemImage: "keyboard")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
-            }
-        }
-    }
-
-    private func timelineBuckets(for day: ActivityDay) -> some View {
-        GeometryReader { proxy in
-            HStack(spacing: 2) {
-                ForEach(day.buckets) { bucket in
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(bucketColor(fraction: bucket.fraction))
-                        .overlay {
-                            if hoveredBucketID == bucket.id {
-                                RoundedRectangle(cornerRadius: 2)
-                                    .strokeBorder(Color.accentColor, lineWidth: 1.5)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .accessibilityLabel("\(L10n.date(day.date, full: true)) · \(bucketTimeRange(bucket))")
-                        .accessibilityValue(L10n.tr("活跃 \(Formatters.duration(ms: bucket.activeMs))，Fn 按住 \(Formatters.duration(ms: bucket.fnMs))，\(bucket.keyCount) 次按键"))
-                }
-            }
-            .contentShape(Rectangle())
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let location):
-                    guard proxy.size.width > 0, !day.buckets.isEmpty,
-                          location.x >= 0, location.x <= proxy.size.width,
-                          location.y >= 0, location.y <= proxy.size.height else {
-                        hoveredBucketID = nil
-                        return
-                    }
-                    // Split the 2-point gap between its neighboring bars so
-                    // pointer movement never makes the tooltip flicker there.
-                    let pitch = (proxy.size.width + 2) / CGFloat(day.buckets.count)
-                    let index = min(day.buckets.count - 1, Int((location.x + 1) / pitch))
-                    hoveredBucketID = day.buckets[index].id
-                case .ended:
-                    if day.buckets.contains(where: { $0.id == hoveredBucketID }) { hoveredBucketID = nil }
-                }
-            }
-        }
-        .frame(height: timelineSnapshot.days.count == 1 ? 68 : 30)
-        .anchorPreference(key: ActivityTimelineBoundsKey.self, value: .bounds) { [day.id: $0] }
-        .accessibilityElement(children: .contain)
-    }
-
-    private func bucketTooltip(_ bucket: ActivityBucket, day: Date) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(day, format: .dateTime.month(.twoDigits).day(.twoDigits))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Text(bucketTimeRange(bucket))
-            }
-            .font(.system(size: 12, weight: .semibold))
-            Divider()
-            tooltipValue(L10n.tr("键盘活跃"), value: Formatters.duration(ms: bucket.activeMs))
-            tooltipValue(L10n.tr("Fn 按住"), value: Formatters.duration(ms: bucket.fnMs))
-            tooltipValue(L10n.tr("按键次数"), value: L10n.tr("\(bucket.keyCount.formatted()) 次"))
-        }
-        .font(.system(size: 12))
-        .monospacedDigit()
-        .lineLimit(1)
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.14), radius: 8, x: 0, y: 3)
-    }
-
-    private func tooltipValue(_ title: String, value: String) -> some View {
-        HStack {
-            Text(title).foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            Text(value).fontWeight(.medium)
-        }
-    }
-
-    private var hourLabels: some View {
-        HStack(spacing: 0) {
-            Text("00:00")
-            Spacer()
-            Text("06:00")
-            Spacer()
-            Text("12:00")
-            Spacer()
-            Text("18:00")
-            Spacer()
-            Text("24:00")
-        }
     }
 
     private var calculationNote: some View {
-        let policy = repository.calculationPolicy
+        let policy = ActivityPolicy.load()
         return VStack(alignment: .leading, spacing: 8) {
             Label(L10n.tr("关于这些数字"), systemImage: "info.circle")
                 .font(.callout.weight(.medium))
@@ -461,92 +272,68 @@ struct ActivityView: View {
         .padding(.horizontal, 3)
     }
 
-    private func bucketColor(fraction: Double) -> Color {
-        fraction > 0 ? Color.accentColor.opacity(0.18 + fraction * 0.82) : Color.primary.opacity(0.045)
-    }
-
-    private func weekday(_ date: Date) -> String {
-        date.formatted(.dateTime.weekday(.wide).locale(L10n.locale))
-    }
-
-    private func bucketTimeRange(_ bucket: ActivityBucket) -> String {
-        let start = Date(timeIntervalSince1970: Double(bucket.startMs) / 1000)
-        let end = Date(timeIntervalSince1970: Double(bucket.endMs) / 1000)
-        let clock = Date.FormatStyle.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)
-            .locale(Locale(identifier: "en_GB"))
-        let endLabel = Calendar.current.isDate(start, inSameDayAs: end) ? end.formatted(clock) : "24:00"
-        return "\(start.formatted(clock))–\(endLabel)"
-    }
-
-    private var keyboardTitle: String {
-        switch displayedRange {
-        case .today: return L10n.tr("今日键盘热力图")
-        case .yesterday: return L10n.tr("昨日键盘热力图")
-        case .lastSevenDays: return L10n.tr("最近 7 天键盘热力图")
-        case .thisWeek: return L10n.tr("本周键盘热力图")
-        case .custom: return L10n.tr("自定义时段键盘热力图")
-        }
-    }
-
     private var keyboardPeriodDescription: String {
-        switch displayedRange {
+        switch displayed.range {
         case .today: return L10n.tr("今天")
         case .yesterday: return L10n.tr("昨天")
         default: return L10n.tr("所选时段")
         }
     }
 
-    private func calendarDates(for selectedRange: ActivityRange, relativeTo date: Date) -> CalendarDateRange {
-        let interval = selectedRange.interval(now: date, calendar: .current)
-        let end = Calendar.current.date(byAdding: .day, value: -1, to: interval.end) ?? interval.start
-        return CalendarDateRange(start: interval.start, end: end)
+    private var needsClockRefresh: Bool {
+        !Calendar.current.isDateInToday(loadedDay) ||
+            (refresher.isConnected && !ActivityCalculator.openLiveKeys(refresher.liveEvents).isEmpty)
     }
 
-    private func dateDescription(for selectedRange: ActivityRange) -> String {
-        let dates = calendarDates(for: selectedRange, relativeTo: loadedDay)
-        let style = Date.FormatStyle.dateTime.year().month(.twoDigits).day(.twoDigits)
-            .locale(L10n.locale)
-        let start = dates.start.formatted(style)
-        if dates.start == dates.end { return start }
-        return "\(start) — \(dates.end.formatted(style))"
+    private func stopRefreshing() {
+        reloadTask?.cancel()
+        reloadTask = nil
+        refreshPending = false
     }
 
-    private func reload() {
-        guard !isReloading else {
+    private func reload(generation: Int? = nil) {
+        guard isActive else { return }
+        guard reloadTask == nil else {
             refreshPending = true
             return
         }
-        isReloading = true
-        let selectedRange = range
-        let selectedTimelineRange = requestedTimelineRange
-        let selectedTimelineSelection = timelineSelection
+        let generation = generation ?? refresher.generation
+        let request = selection
         let events = refresher.liveEvents
         let connected = refresher.isConnected
         let now = Date()
-        let repository = repository
-        Task {
-            let (result, timelineResult) = await Task.detached(priority: .utility) {
-                let selected = repository.snapshot(range: selectedRange, now: now, liveEvents: events, liveConnected: connected)
-                let timeline = selectedRange == selectedTimelineRange ? selected : repository.snapshot(
-                    range: selectedTimelineRange, now: now, liveEvents: events, liveConnected: connected
+        reloadTask = Task {
+            let (activity, timeline, apps) = await Task.detached(priority: .userInitiated) {
+                let repository = ActivityRepository()
+                let result = repository.dashboard(range: request.range, now: now, liveEvents: events,
+                                                  liveConnected: connected)
+                let timeline = request.timelineRange == request.range ? result.activity : repository.snapshot(
+                    range: request.timelineRange, now: now, liveEvents: events, liveConnected: connected
                 )
-                return (selected, timeline)
+                return (result.activity, timeline, AppUsageDistribution(apps: result.apps))
             }.value
-            // Keep the previous labelled data visible until this request is
-            // ready. A faster subsequent selection must never show old data
-            // beneath its new heading.
-            if range == selectedRange && timelineSelection == selectedTimelineSelection {
-                let rangeChanged = displayedRange != selectedRange || displayedTimelineRange != selectedTimelineRange
-                if rangeChanged { hoveredBucketID = nil }
-                withAnimation(rangeChanged && !reduceMotion ? WorkspaceMotion.pageChange : nil) {
-                    displayedRange = selectedRange
-                    displayedTimelineRange = selectedTimelineRange
-                    snapshot = result
-                    timelineSnapshot = timelineResult
+            guard !Task.isCancelled else { return }
+            // Coalesce live refreshes. A late result must never relabel another period's data.
+            if request == selection {
+                var visible: [String: ApplicationIdentityCache.Identity] = [:]
+                for segment in apps.segments {
+                    if case .app(let bundleID) = segment.id {
+                        visible[bundleID] = ApplicationIdentityCache.shared.identity(for: bundleID)
+                    }
+                }
+                let animate = hasLoaded && displayed != request && !reduceMotion
+                withAnimation(animate ? WorkspaceMotion.branchChange : nil) {
+                    displayed = request
+                    snapshot = activity
+                    timelineSnapshot = timeline
+                    distribution = apps
+                    identities = visible
                     loadedDay = Calendar.current.startOfDay(for: now)
+                    loadedGeneration = generation
+                    hasLoaded = true
                 }
             }
-            isReloading = false
+            reloadTask = nil
             if refreshPending {
                 refreshPending = false
                 reload()
@@ -555,15 +342,12 @@ struct ActivityView: View {
     }
 }
 
-private enum ActivityTimelineSelection: Hashable {
-    case followRange
-    case range(ActivityRange)
-}
-
-private struct ActivityTimelineBoundsKey: PreferenceKey {
-    static var defaultValue: [Date: Anchor<CGRect>] = [:]
-
-    static func reduce(value: inout [Date: Anchor<CGRect>], nextValue: () -> [Date: Anchor<CGRect>]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+private extension View {
+    func dashboardCard() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return padding(.horizontal, 20).padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(nsColor: .controlBackgroundColor), in: shape)
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.07)))
     }
 }

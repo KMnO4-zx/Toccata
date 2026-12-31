@@ -10,14 +10,19 @@ struct ActivityKeyEvent: Equatable, Hashable {
     var holdMs: Int64? = nil
 }
 
-enum ActivityRange: Hashable, CaseIterable, Identifiable {
+enum ActivityRange: Hashable, Identifiable {
     case today
     case yesterday
     case lastSevenDays
     case thisWeek
+    case lastThirtyDays
+    case thisMonth
+    case rollingMonth
     case custom(CalendarDateRange)
 
-    static let allCases: [ActivityRange] = [.today, .yesterday, .lastSevenDays, .thisWeek]
+    private static let commonPresets: [ActivityRange] = [.today, .yesterday, .lastSevenDays, .thisWeek]
+    static let keyboardPresets = commonPresets + [.lastThirtyDays]
+    static let aiPresets = commonPresets + [.thisMonth, .rollingMonth]
 
     var id: Self { self }
 
@@ -27,6 +32,9 @@ enum ActivityRange: Hashable, CaseIterable, Identifiable {
         case .yesterday: return L10n.tr("昨日")
         case .lastSevenDays: return L10n.tr("最近 7 天")
         case .thisWeek: return L10n.tr("本周")
+        case .lastThirtyDays: return L10n.tr("近 30 天")
+        case .thisMonth: return L10n.tr("本月")
+        case .rollingMonth: return L10n.tr("最近一月")
         case .custom: return L10n.tr("自定义时段")
         }
     }
@@ -40,11 +48,18 @@ enum ActivityRange: Hashable, CaseIterable, Identifiable {
             let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
             return DateInterval(start: yesterday, end: today)
         case .lastSevenDays: start = calendar.date(byAdding: .day, value: -6, to: today) ?? today
+        case .lastThirtyDays: start = calendar.date(byAdding: .day, value: -29, to: today) ?? today
         case .thisWeek:
             // Weekly reporting uses Monday through Sunday, independent of the
             // locale's display preference for the first weekday.
             let weekday = calendar.component(.weekday, from: today)
             start = calendar.date(byAdding: .day, value: -((weekday + 5) % 7), to: today) ?? today
+        case .thisMonth:
+            start = calendar.dateInterval(of: .month, for: today)?.start ?? today
+        case .rollingMonth:
+            // As for the rolling year, include today and exclude the prior anniversary.
+            let previous = calendar.date(byAdding: .month, value: -1, to: today) ?? today
+            start = calendar.date(byAdding: .day, value: 1, to: previous) ?? today
         case .custom(let dates):
             return dates.limitedCustomRange(calendar: calendar).interval(calendar: calendar)
         }

@@ -5,11 +5,21 @@ enum WorkspaceSection: String, CaseIterable, Identifiable {
     case inbox = "收集箱"
     case taskCalendar = "任务日历"
     case review = "任务回顾"
-    case activity = "键盘活跃"
-    case ranking = "应用与趋势"
+    case activity = "键盘与应用"
+    case aiActivity = "AI 活动"
     case generalSettings = "通用配置"
 
     var id: String { rawValue }
+
+    // Navigation requests from older versions use the former section names.
+    static func destination(named name: String) -> Self? {
+        switch name {
+        case "完成回顾": return .review
+        case "键盘活跃", "应用与趋势", "按键与应用", "活跃日历": return .activity
+        default: return Self(rawValue: name)
+        }
+    }
+
     var symbol: String {
         switch self {
         case .tasks: return "checklist"
@@ -17,7 +27,7 @@ enum WorkspaceSection: String, CaseIterable, Identifiable {
         case .taskCalendar: return "calendar"
         case .review: return "checkmark.circle"
         case .activity: return "waveform.path"
-        case .ranking: return "chart.bar.xaxis"
+        case .aiActivity: return "sparkles"
         case .generalSettings: return "gearshape"
         }
     }
@@ -40,7 +50,7 @@ struct WorkspaceSidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     group(L10n.tr("任务"), items: [.tasks, .inbox, .taskCalendar, .review])
-                    group(L10n.tr("时间与活动"), items: [.activity, .ranking])
+                    group(L10n.tr("时间与活动"), items: [.activity, .aiActivity])
                     group(L10n.tr("设置"), items: [.generalSettings])
                 }
                 .backgroundPreferenceValue(SidebarRowBoundsKey.self) { bounds in

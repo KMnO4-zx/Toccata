@@ -166,6 +166,20 @@ final class StatsRepository {
 }
 
 enum Formatters {
+    /// AI activity metrics keep two decimal places, including trailing zeros.
+    static func compactCount(_ value: Int) -> String {
+        guard value >= 1_000 else { return String(value) }
+        for (unit, suffix) in [(1_000, "K"), (1_000_000, "M"), (1_000_000_000, "B")] {
+            // Round the original integer at each scale so ties round up and
+            // a carry displays as 1.00M instead of 1000.00K.
+            let step = unit / 100
+            let hundredths = value / step + (value % step >= step / 2 ? 1 : 0)
+            if hundredths >= 100_000 && suffix != "B" { continue }
+            return "\(hundredths / 100)." + String(format: "%02d", hundredths % 100) + suffix
+        }
+        return String(value)
+    }
+
     /// Share of all key presses in the selected period, rounded to at most one decimal place.
     static func keyPercentage(count: Int, totalCount: Int) -> String {
         guard count > 0, totalCount > 0 else { return "0%" }

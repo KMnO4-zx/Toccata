@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import toccata_studio
 
@@ -72,6 +73,25 @@ final class CalendarHeatmapTests: XCTestCase {
         XCTAssertEqual(CalendarHeatmapScale(counts: current.days.map(\.count)).totalCount, 16)
     }
 
+    func testRefreshingCalendarPreservesPeriodButUpdatesDaysAndColorScale() throws {
+        let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-01-01T12:00:00Z"))
+        let counts = ["2026-01-01": 10, "2026-01-02": 20]
+        let data = CalendarHeatmapData(counts: counts, period: .year(2026), now: now, timeZone: zone)
+        XCTAssertTrue(data.isCurrent(now: now.addingTimeInterval(60), timeZone: zone))
+        XCTAssertFalse(data.isCurrent(now: now.addingTimeInterval(86_400), timeZone: zone))
+        XCTAssertFalse(data.isCurrent(now: now, timeZone: try XCTUnwrap(TimeZone(secondsFromGMT: 3600))))
+        XCTAssertEqual(data.refreshed(counts: counts, now: now, timeZone: zone), data)
+        XCTAssertEqual(data.scale.totalCount, 10)
+        let changed = data.refreshed(counts: ["2026-01-01": 15], now: now, timeZone: zone)
+        XCTAssertEqual(changed.scale.totalCount, 15)
+        let next = data.refreshed(counts: counts, now: now.addingTimeInterval(86_400), timeZone: zone)
+        XCTAssertEqual(next.period, data.period)
+        XCTAssertEqual(next.elapsedDays, 2)
+        XCTAssertEqual(next.scale.totalCount, 30)
+        XCTAssertEqual(next.scale.level(for: 20), 4)
+    }
+
     func testYearMenuIncludesCurrentYearAndOnlyPastYearsWithActivity() throws {
         let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-01T00:00:00Z"))
@@ -142,6 +162,29 @@ final class CalendarHeatmapTests: XCTestCase {
         XCTAssertEqual(past.selecting(.rollingYear), rolling)
     }
 
+    func testSelectedDayOutsideRollingWindowReopensItsLocalYear() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let start = try XCTUnwrap(ISO8601DateFormatter().date(from: "2024-12-31T16:00:00Z"))
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-04T09:00:00Z"))
+        let data = CalendarHeatmapData(counts: ["2025-05-01": 12], now: now, timeZone: zone)
+        XCTAssertEqual(data.periodForOpening(selectedDay: start), .year(2025))
+        XCTAssertEqual(data.periodForOpening(selectedDay: data.days.first?.date), .rollingYear)
+        XCTAssertEqual(data.periodForOpening(selectedDay: nil), .rollingYear)
+    }
+
+    func testArrowSelectionIncludesEmptyCellsAndSkipsFutureDatesAndPadding() throws {
+        let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-09T09:00:00Z"))
+        let data = CalendarHeatmapData(counts: [:], period: .year(2027), now: now, timeZone: zone)
+        let first = data.days[0].date, last = data.days[8].date
+        XCTAssertEqual(data.movedDay(from: nil, by: -1), last)
+        XCTAssertEqual(data.movedDay(from: last, by: -7), data.days[1].date)
+        XCTAssertEqual(data.movedDay(from: first, by: 1), data.days[1].date)
+        XCTAssertEqual(data.movedDay(from: first, by: -1), first)
+        XCTAssertEqual(data.movedDay(from: last, by: 1), last)
+        XCTAssertEqual(data.movedDay(from: last, by: 7), last)
+    }
+
     func testTooltipAndHitTestingStayWithinWideAndNarrowGrids() {
         for weeks in [53, 54] {
             for width: CGFloat in [530, 595, 690, 910, 990] {
@@ -160,5 +203,53 @@ final class CalendarHeatmapTests: XCTestCase {
                 XCTAssertNil(layout.index(at: CGPoint(x: width, y: 0), dayCount: dayCount))
             }
         }
+    }
+}
+
+@MainActor
+final class CalendarHeatmapInteractionTests: XCTestCase {
+    func testFirstClickSelectsAnEmptyDayButDraggingAndFutureDaysDoNotSelect() async throws {
+        _ = NSApplication.shared
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-04-02T10:00:00Z"))
+        let data = CalendarHeatmapData(counts: [:], period: .year(2026), now: now)
+        var picked: [Date] = []
+        let layout = CalendarHeatmapLayout(width: CGFloat(data.weekCount) * 13, weeks: data.weekCount)
+        let grid = CalendarHeatmapGrid(isActive: true, data: data,
+            colors: Array(repeating: .gray, count: 5), language: .simplifiedChinese, selectedDay: nil, keyboardDay: .constant(nil),
+            onSelectDay: { picked.append($0) })
+        let host = NSHostingView(rootView: grid)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: layout.width + 30, height: 13 * 7 + 16),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.close() }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+
+        func send(_ type: NSEvent.EventType, day: Int) throws {
+            let center = layout.center(for: day + data.firstWeekday)
+            let y = center.y + 16
+            let point = NSPoint(x: center.x + 30, y: host.isFlipped ? y : host.bounds.height - y)
+            let location = host.convert(point, to: nil)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: type == .leftMouseDown ? 1 : 2, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+            if type == .leftMouseDown {
+                let hit = try XCTUnwrap(host.hitTest(host.convert(point, to: host.superview)))
+                XCTAssertTrue(hit.acceptsFirstMouse(for: event))
+            }
+            window.sendEvent(event)
+        }
+
+        try send(.leftMouseDown, day: 23)
+        try send(.leftMouseUp, day: 23)
+        try send(.leftMouseDown, day: 24)
+        try send(.leftMouseUp, day: 25)
+        try send(.leftMouseDown, day: data.elapsedDays)
+        try send(.leftMouseUp, day: data.elapsedDays)
+        XCTAssertEqual(picked, [data.days[23].date])
     }
 }

@@ -47,6 +47,13 @@ final class DailyStatisticsCache {
 
     func activity(range: ActivityRange, now: Date, calendar: Calendar, policy: ActivityPolicy,
                   liveEvents: [ActivityKeyEvent] = [], liveConnected: Bool = false) throws -> ActivitySnapshot {
+        try dashboard(range: range, now: now, calendar: calendar, policy: policy,
+                      liveEvents: liveEvents, liveConnected: liveConnected, includeApps: false).activity
+    }
+
+    func dashboard(range: ActivityRange, now: Date, calendar: Calendar, policy: ActivityPolicy,
+                   liveEvents: [ActivityKeyEvent], liveConnected: Bool,
+                   includeApps: Bool = true) throws -> (activity: ActivitySnapshot, apps: [AppRank]) {
         try access(now: now, calendar: calendar, policy: policy) { db, cache, hasApp in
             let interval = range.interval(now: now, calendar: calendar)
             let nowMs = ActivityCalculator.milliseconds(now)
@@ -54,6 +61,7 @@ final class DailyStatisticsCache {
                 min($0.timestampMs, ActivityCalculator.activitySpan(for: $0, policy: policy)?.startMs ?? $0.timestampMs)
             }.min() : nil
             var result = ActivitySnapshot()
+            var apps = AppTotals()
             for day in days(in: interval, calendar: calendar) {
                 // Reconstruct overlapping live days rather than adding durations
                 // to a cached total: persisted and live intervals can overlap.
@@ -66,8 +74,10 @@ final class DailyStatisticsCache {
                 result.fnMs += summary.day.fnMs
                 result.keyCount += summary.day.keyCount
                 for (key, count) in summary.keyCounts { result.keyCounts[key, default: 0] += count }
+                // Only persisted events carry app attribution, even on live days.
+                if includeApps && day.start < now { apps.add(summary.apps) }
             }
-            return result
+            return (result, includeApps ? apps.ranked : [])
         }
     }
 
@@ -75,23 +85,34 @@ final class DailyStatisticsCache {
                  policy: ActivityPolicy) throws -> [AppRank] {
         guard limit > 0, interval.start < now else { return [] }
         return try access(now: now, calendar: calendar, policy: policy) { db, cache, hasApp in
-            var totals: [String: (usage: Int64, keys: Int64)] = [:]
+            var totals = AppTotals()
             for day in days(in: interval, calendar: calendar) where day.start < now {
                 let value = try summary(day: day, now: now, calendar: calendar, policy: policy,
                     db: db, cache: cache, hasApp: hasApp)
                 // Keep every app in each day; limit only after combining days.
-                for app in value.apps {
-                    let previous = totals[app.app] ?? (0, 0)
-                    totals[app.app] = (previous.usage + app.usageMs, previous.keys + app.keyCount)
-                }
+                totals.add(value.apps)
             }
+            return Array(totals.ranked.prefix(limit))
+        }
+    }
+
+    private struct AppTotals {
+        private var totals: [String: (usage: Int64, keys: Int64)] = [:]
+
+        mutating func add(_ apps: [AppRank]) {
+            for app in apps {
+                let previous = totals[app.app] ?? (0, 0)
+                totals[app.app] = (previous.usage + app.usageMs, previous.keys + app.keyCount)
+            }
+        }
+
+        var ranked: [AppRank] {
             let ranks: [AppRank] = totals.map { entry in
                 AppRank(app: entry.key, usageMs: entry.value.usage, keyCount: entry.value.keys)
             }
-            let ordered = ranks.sorted { lhs, rhs in
+            return ranks.sorted { lhs, rhs in
                 lhs.usageMs == rhs.usageMs ? lhs.app < rhs.app : lhs.usageMs > rhs.usageMs
             }
-            return Array(ordered.prefix(limit))
         }
     }
 

@@ -28,82 +28,61 @@ struct KeyboardActivityHeader: View {
     let totalCount: Int
     let counts: [Int: Int]
 
+    @State private var showsRanking = false
+
     var body: some View {
         let _ = interfaceLanguage.language
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title).font(.headline)
-                Spacer(minLength: 12)
-                Text(L10n.tr("\(totalCount.formatted()) 次"))
-                    .font(.system(.subheadline, design: .rounded).weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 24) {
-                    hint
-                    Spacer(minLength: 0)
-                    topKeys
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    hint
-                    topKeys
-                }
-            }
-        }
-    }
-
-    private var hint: some View {
-        Text(L10n.tr("悬停查看次数与占比 · Fn 同时显示按住时长"))
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: true, vertical: false)
-    }
-
-    @ViewBuilder
-    private var topKeys: some View {
         let entries = KeyboardUsageRanking.topFive(counts: counts)
-        if !entries.isEmpty {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 14) {
-                    Text(L10n.tr("常用按键")).foregroundStyle(.secondary)
-                    ForEach(entries) { entry in keyUsage(entry) }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(L10n.tr("常用按键")).foregroundStyle(.secondary)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), alignment: .leading)], alignment: .leading, spacing: 8) {
-                        ForEach(entries) { entry in gridKeyUsage(entry) }
+        HStack(spacing: 12) {
+            Text(title).font(.system(size: 15, weight: .semibold)).fixedSize()
+                .help(L10n.tr("悬停查看次数与占比 · Fn 同时显示按住时长"))
+            Spacer(minLength: 0)
+            if !entries.isEmpty {
+                Button { showsRanking.toggle() } label: {
+                    HStack(spacing: 8) {
+                        Text(L10n.tr("常用按键")).foregroundStyle(.secondary)
+                        ViewThatFits(in: .horizontal) {
+                            compactKeys(entries.prefix(3))
+                            compactKeys(entries.prefix(1))
+                            Color.clear.frame(width: 0, height: 1)
+                        }
+                        Image(systemName: "chevron.down").font(.caption).foregroundStyle(.secondary)
                     }
+                    .font(.callout)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.tr("所选时段按键次数前五名"))
+                .popover(isPresented: $showsRanking, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(L10n.tr("常用按键")).font(.headline)
+                        ForEach(entries) { entry in
+                            HStack {
+                                keyBadge(entry.name)
+                                Spacer()
+                                keyStatistics(entry)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                    .font(.callout)
+                    .frame(width: 230).padding(16)
                 }
             }
-            .font(.system(size: 11))
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(L10n.tr("所选时段按键次数前五名"))
-            .accessibilityValue(entries.map {
-                L10n.tr("\($0.name)，\($0.count) 次") + "，" +
-                    L10n.tr("占 \(Formatters.keyPercentage(count: $0.count, totalCount: totalCount))")
-            }.joined(separator: "；"))
         }
+        .frame(height: 22)
     }
 
-    private func keyUsage(_ entry: KeyboardUsageRanking.Entry) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            keyBadge(entry.name)
-            keyStatistics(entry)
-        }
-        .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func gridKeyUsage(_ entry: KeyboardUsageRanking.Entry) -> some View {
-        ViewThatFits(in: .horizontal) {
-            keyUsage(entry)
-            VStack(alignment: .leading, spacing: 4) {
-                keyBadge(entry.name)
-                keyStatistics(entry)
+    private func compactKeys(_ entries: ArraySlice<KeyboardUsageRanking.Entry>) -> some View {
+        HStack(spacing: 12) {
+            ForEach(entries) { entry in
+                HStack(spacing: 5) {
+                    keyBadge(entry.name)
+                    Text(L10n.tr("\(entry.count.formatted()) 次")).monospacedDigit().foregroundStyle(.secondary)
+                }
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize()
     }
 
     private func keyBadge(_ name: String) -> some View {

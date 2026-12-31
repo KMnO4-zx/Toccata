@@ -44,7 +44,7 @@ The name comes from [toccata](https://www.dictionary.com/browse/toccata), a piec
 
 ![To-do management: main workspace on the left, menu bar window on the right](images/todo-management.png)
 
-## Keyboard Activity: Net Active Thinking Time
+## Keyboard & Apps
 
 There's something else I want to know: of all the time I spend at my computer, how much of it am I actually active? Taking a screenshot every few seconds and asking AI to analyze what I'm doing leaves me uneasy about privacy. So I turned to keyboard input.
 
@@ -54,13 +54,27 @@ My thinking is simple: **to the computer, I'm providing input; to myself, I'm pr
 
 I want to use the keyboard to record the time I spend putting something out into the world. I call it **“net active thinking time.”** Honestly, I find that idea pretty sexy 🤔
 
-- **Keyboard heatmap**: see which keys you use most, with live feedback as you press them.
-- **Activity timeline**: see when you were typing throughout the day, and look back at your app usage and Fn hold time.
+Open **Time & activity → Keyboard & Apps** and choose today, yesterday, the last 7 days, this week, the last 30 days, or a custom range of up to 14 days. Keyboard active time, key presses, Fn hold time, and the charts below update together.
+
+- **App activity** shows each app’s share of active time. Hover over a segment or legend label to see the duration and key count. Click to pin the details and click again to unpin.
+- The **Activity calendar** sits below the app usage bar. It starts expanded and you can collapse it at any time. Pick a day from the past year or a calendar year to see that day’s statistics. One click takes you back to your previous range.
+- Each cell in the **activity timeline** covers 15 minutes. You can choose a separate range for the timeline. It follows the page again the next time you change the range at the top.
+- The **keyboard heatmap** highlights frequently used keys and responds as you type.
 - **Local records**: key codes, timestamps, hold durations, and associated apps are recorded on your Mac. Capture takes no screenshots and records no audio.
 
 ![Keyboard activity: per-key heatmap and activity timelines for the last seven days](images/keyboard-activity.png)
 
 > “Net active thinking time” is the idea behind this project. The actual duration is estimated from keyboard activity; it cannot directly measure thought or capture all the effort spent reading and thinking. Fn hold time serves as an estimate of spoken output and may also include shortcut use. See the [counting rules (Chinese)](develop.md#按键次数与活跃时间计算). The screenshots above use demo data.
+
+## AI Activity
+
+Open **Time & activity → AI activity**, select the tools you want to track, and choose **Enable AI activity**. Toccata reads local usage from Claude Code, Codex, OpenCode, Kimi Code, and ZCode without a gateway.
+
+The summary below the chart shows totals for the selected period. Hover to see a day’s details, or an hour’s details when viewing a single day. Click the chart to browse with the left and right arrow keys. Move the pointer away or press Esc to return to the totals.
+
+Total tokens include uncached input, output (including reasoning), cache reads and cache writes. The bar below the chart shows each tool’s share of total tokens in its brand color. Hover over a segment or legend label to see the token and request counts. Click to filter the chart and click again to show all tools. The Mac-wide key count and the shares always cover the full period.
+
+Tracking is off by default. Each newly detected tool needs your approval. Session files may contain conversation text. Toccata processes them locally and stores only derived data such as counts, timestamps, and hashes for deduplication. It saves no conversation text or credentials. Turning off a tool in **General settings** clears its statistics from Toccata and leaves the original sessions intact. [Local usage counts (Chinese)](develop.md#ai-活动) may differ from your provider’s bill.
 
 ## Get Started
 

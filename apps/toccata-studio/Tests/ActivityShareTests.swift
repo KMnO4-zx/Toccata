@@ -49,6 +49,20 @@ final class ActivityShareTests: XCTestCase {
         XCTAssertEqual(report.apps.first?.keyCount, 1)
     }
 
+    func testThirtyDayShareIncludesTheFirstDayEvenWhenTimelineIsCollapsed() throws {
+        let start = ActivityCalculator.milliseconds(date(2))
+        let url = try database(sql: """
+            INSERT INTO key_events VALUES(\(start),49,0,NULL,'app.first');
+            INSERT INTO key_events VALUES(\(start - 60_000),4,0,NULL,'app.excluded');
+            """)
+        let report = try ActivityShareSnapshot.load(range: .lastThirtyDays, now: date(31, hour: 12),
+                                                   calendar: calendar, url: url)
+        XCTAssertEqual(report.dateLabel, "2026-10-02 — 2026-10-31")
+        XCTAssertEqual(report.activity.days.count, 30)
+        XCTAssertEqual(report.activity.keyCount, 1)
+        XCTAssertEqual(report.apps.map(\.app), ["app.first"])
+    }
+
     func testYesterdayAndSingleDayIncludeEmptyDaysWithoutInventingApps() throws {
         let url = try database(sql: "")
         let report = try ActivityShareSnapshot.load(range: .yesterday, now: date(26, hour: 12), calendar: calendar, url: url)

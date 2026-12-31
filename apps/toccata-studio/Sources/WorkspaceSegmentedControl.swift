@@ -82,7 +82,7 @@ struct WorkspaceSegmentedControl<Selection: Hashable>: View {
         .opacity(isEnabled ? 1 : 0.5)
         .focusable(isEnabled)
         .focused($isFocused)
-        .modifier(SegmentedControlFocusAppearance())
+        .modifier(WorkspaceSelectionFocusAppearance())
         .onMoveCommand { direction in
             guard isEnabled, let index = options.firstIndex(of: selection) else { return }
             let next: Int
@@ -114,7 +114,8 @@ private struct SegmentBoundsKey<Selection: Hashable>: PreferenceKey {
     }
 }
 
-private struct SegmentedControlFocusAppearance: ViewModifier {
+/// The selected segment or chart column already indicates the keyboard position.
+struct WorkspaceSelectionFocusAppearance: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if #available(macOS 14.0, *) { content.focusEffectDisabled() }

@@ -34,6 +34,19 @@ struct ToccataStudioApp: App {
 }
 #endif
 
+// Only controls that handle focus or live feedback need to observe this.
+// Changing isEnabled for the whole page also invalidates every keycap and bar.
+private enum WorkspacePageActiveKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    var workspacePageActive: Bool {
+        get { self[WorkspacePageActiveKey.self] }
+        set { self[WorkspacePageActiveKey.self] = newValue }
+    }
+}
+
 @MainActor
 struct ContentView: View {
     @ObservedObject private var interfaceLanguage = LanguageSettings.shared
@@ -63,7 +76,7 @@ struct ContentView: View {
     private var showsTaskWorkspace: Bool {
         switch section {
         case .tasks, .inbox, .taskCalendar, .review: return true
-        case .activity, .ranking, .generalSettings: return false
+        case .activity, .aiActivity, .generalSettings: return false
         }
     }
 
@@ -164,7 +177,7 @@ struct ContentView: View {
         case .inbox: TasksView(mode: .inbox, selection: $selectedTaskID)
         case .taskCalendar: TaskCalendarView(selection: $selectedTaskID)
         case .review: TasksView(mode: .review, selection: $selectedTaskID)
-        case .activity, .ranking, .generalSettings: EmptyView()
+        case .activity, .aiActivity, .generalSettings: EmptyView()
         }
     }
 
@@ -202,7 +215,7 @@ struct ContentView: View {
     private var fullWidthPage: some View {
         switch section {
         case .activity: ActivityView(initialRange: initialActivityRange)
-        case .ranking: RankingView()
+        case .aiActivity: AIActivityView()
         case .generalSettings: GeneralSettingsView(openAbout: openAbout)
         case .tasks, .inbox, .taskCalendar, .review: EmptyView()
         }
@@ -219,12 +232,8 @@ struct ContentView: View {
         case "最近 7 天", "最近7天":
             taskPeriod = .lastSevenDays
             destination = .tasks
-        case "完成回顾":
-            destination = .review
-        case "按键与应用", "键盘与应用", "活跃日历":
-            destination = .ranking
         default:
-            destination = WorkspaceSection(rawValue: name)
+            destination = WorkspaceSection.destination(named: name)
         }
         guard let destination else { return }
         selection = destination

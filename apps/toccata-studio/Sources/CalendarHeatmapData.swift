@@ -22,6 +22,7 @@ struct CalendarHeatmapData: Equatable {
     let firstWeekday: Int
     let weekCount: Int
     let elapsedDays: Int
+    let scale: CalendarHeatmapScale
     private let counts: [String: Int]
     private let today: Date
     private let timeZone: TimeZone
@@ -73,12 +74,45 @@ struct CalendarHeatmapData: Equatable {
                        isToday: date == today, isFuture: date > today)
         }
         elapsedDays = days.firstIndex(where: \.isFuture) ?? dayCount
+        scale = CalendarHeatmapScale(counts: days.map(\.count))
+    }
+
+    func isCurrent(now: Date = Date(), timeZone: TimeZone = .current) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return timeZone == self.timeZone && calendar.isDate(now, inSameDayAs: today)
+    }
+
+    /// Most live notifications do not change the per-day totals. Keep the
+    /// existing dates and quartiles unless the local calendar also changed.
+    func refreshed(counts: [String: Int], now: Date = Date(), timeZone: TimeZone = .current) -> Self {
+        if isCurrent(now: now, timeZone: timeZone), counts == self.counts { return self }
+        return Self(counts: counts, period: period, now: now, timeZone: timeZone)
     }
 
     /// Reuse the daily totals when switching years, without a database round trip.
     func selecting(_ period: CalendarHeatmapPeriod) -> Self {
         guard period != self.period else { return self }
         return Self(counts: counts, period: period, now: today, timeZone: timeZone)
+    }
+
+    /// Reopen on the selected day when a historical date is outside the rolling window.
+    func periodForOpening(selectedDay: Date?) -> CalendarHeatmapPeriod {
+        guard let selectedDay, let start = days.first?.date, selectedDay < start else { return .rollingYear }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let year = calendar.component(.year, from: selectedDay)
+        return years.contains(year) ? .year(year) : .rollingYear
+    }
+
+    /// Arrow keys follow the heatmap geometry. Never land in padding or a future cell.
+    func movedDay(from date: Date?, by step: Int) -> Date? {
+        guard elapsedDays > 0 else { return nil }
+        guard let index = days.firstIndex(where: { $0.date == date }), index < elapsedDays else {
+            return days[elapsedDays - 1].date
+        }
+        let next = index + step
+        return days[(0..<elapsedDays).contains(next) ? next : index].date
     }
 
     /// A partial week can contain the start of two displayed months. Prefer
@@ -97,7 +131,7 @@ struct CalendarHeatmapData: Equatable {
 
 /// Zero is reserved for empty days. Rank only active days so long gaps and
 /// exceptionally busy days cannot compress the rest of the scale.
-struct CalendarHeatmapScale {
+struct CalendarHeatmapScale: Equatable {
     let activeDays: Int
     let totalCount: Int
     private let levels: [Int: Int]

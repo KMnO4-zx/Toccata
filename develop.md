@@ -125,7 +125,7 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.toccata.core.
 
 “设置 → 通用配置”或菜单栏右键菜单的“喝水提醒…”可开启本地通知，默认关闭。开启后申请独立的通知授权；登录启动和后台计数不会触发授权弹窗。默认间隔为 8,192 次按键，可选择 4,096、8,192、16,384 或 32,768 次，并发送测试通知。
 
-提醒计数与键盘活跃页一致：按本地自然日统计去重后的 key-down，合并实时与已落盘事件，落盘后不会重复计数。后台最多每秒查询一次今日计数，不重建完整活跃时间线。每日进度、开关和间隔写入本机偏好；重启不会重放已处理节点，跨多个节点只发最近一次提醒。开启、重新开启、调整间隔后从下一个节点开始，发送失败可重试。测试通知不消耗正式节点。
+提醒计数与“键盘与应用”页一致，按本地自然日统计去重后的 key-down，合并实时与已落盘事件，落盘后不会重复计数。后台最多每秒查询一次今日计数，不重建完整活跃时间线。每日进度、开关和间隔写入本机偏好；重启不会重放已处理节点，跨多个节点只发最近一次提醒。开启、重新开启、调整间隔后从下一个节点开始，发送失败可重试。测试通知不消耗正式节点。
 
 通知由 `UserNotifications` 在本机发送，无需远程推送服务；需运行打包后的 `Toccata.app`。通知是否显示横幅、播放声音仍受系统通知设置和专注模式控制。自动化测试使用隔离的偏好、临时键盘库及模拟通知服务，不申请系统权限。
 
@@ -157,6 +157,7 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.toccata.core.
 | `tasks.sqlite` | 任务、子任务、日期、置顶状态、手动顺序和 Markdown 详情，由 Studio 独立读写；历史过程表为兼容保留 |
 | `toccata.db` | 原始键盘事件与历史应用会话，后台服务独占写入，Studio 只读 |
 | `toccata.statistics-cache.sqlite` | Studio 维护的按天统计缓存，可由原始事件重建 |
+| `AIUsage/` | Studio 按工具保存的本机 AI 用量缓存，仅在用户开启对应工具后生成 |
 | `toccata.sock` | 后台服务的实时 JSON Lines 订阅接口 |
 | `config.json` | 服务配置；Studio 也读取其中的路径及活跃估算参数 |
 | `toccata.lock` | 后台服务的单实例锁 |
@@ -185,6 +186,24 @@ SQLite 使用 WAL 模式。任务库与键盘库相互独立，统计缓存不�
 - `db_path`、`socket_path`：可分别指定键盘库和 socket 的非空绝对路径；省略或设为 `null` 使用默认值。Studio 跟随这些配置，任务库仍位于数据目录下。
 
 统计缓存跟随键盘数据库的位置，文件名为源数据库去掉扩展名后加 `.statistics-cache.sqlite`。修改服务配置后需重启服务。
+
+### AI 活动
+
+在“时间与活动 → AI 活动”勾选工具并开启统计后，Studio 才会读取对应会话。检测只检查路径是否存在，新发现的工具需手动开启。下面的路径变量从 Studio 进程环境读取，使用绝对路径。
+
+| 工具 | 默认来源 | 路径覆盖 |
+|---|---|---|
+| Claude Code | `~/.claude/projects/` 下的 JSONL | `CLAUDE_CONFIG_DIR` 指定 `projects/` 的上级目录 |
+| Codex | `~/.codex/sessions/` 和 `~/.codex/archived_sessions/` 下的 `rollout-*.jsonl` | `CODEX_HOME` 指定两个目录的上级目录 |
+| OpenCode | 优先只读 `~/.local/share/opencode/opencode.db`，数据库不存在时读取同目录下的 `storage/message/` 历史 JSON | `OPENCODE_DB` 指定数据库文件，`XDG_DATA_HOME` 指定 `opencode/` 的上级目录 |
+| Kimi Code | `~/.kimi-code/sessions/` 和旧目录 `~/.kimi/sessions/` 下的 `wire.jsonl` | `KIMI_CODE_HOME` 和 `KIMI_SHARE_DIR` 分别指定两个目录的上级目录 |
+| ZCode | 只读 `~/.zcode/cli/db/db.sqlite`，用量表与旧助手消息按调用去重 | 固定路径 |
+
+会话文件可能含对话正文。Studio 在本机解析，不转发模型请求，也不依赖网关。缓存保存文件状态、用于去重的散列、时间和计数等衍生数据，不保存正文或密钥。在“通用配置”中关闭某个工具后，Studio 停止读取并清理该工具的缓存，保留原始会话。
+
+Studio 只统计有用量记录的模型调用，并在每个工具内去重。一次提问可能触发多次调用，缺失的历史记录无法补算，结果可能与供应商账单不同。各工具的读取器将输入统一为未缓存输入，输出包含工具报告的推理用量。趋势、峰值、合计和工具占比都按未缓存输入、输出、缓存读取、缓存写入四项之和计算，每项只计一次。
+
+占比条的分母是所选时段内全部工具的总 Token，零用量工具不占位置。切换工具只筛选上方的 AI 趋势和明细。全机按键沿用“键盘与应用”页的去重口径，无法据此把按键归属到某次调用。
 
 ## 按键次数与活跃时间计算
 
@@ -231,7 +250,13 @@ SQLite 使用 WAL 模式。任务库与键盘库相互独立，统计缓存不�
 | 同时按住两个键 12 秒后同时松开 | 2 次 | 12 秒，重叠时长只计算一次 |
 | 只按住 Fn 2 秒后松开 | 1 次 | 5 秒；单独显示的 Fn 按住时长为 2 秒 |
 
-日期按本机日历和时区计算，“本周”从周一零点开始，“最近 7 天”包含今天和之前六个自然日，键盘活跃、活跃时间线和任务回顾的自定义时段最多为 14 个自然日，包含首尾日期。选择首日后，可向前或向后选择另一个日期，超出范围的日期置灰。应用排行的近 30 日预设和活跃日历的年度视图保留各自的统计范围。跨日区间按实际覆盖时间分配：例如 23:59:58 短按一次，5 秒窗口会给前一天分配 2 秒、后一天分配 3 秒，按键次数只记在前一天。夏令时切换按实际经过时长处理，不假定每天固定为 24 小时。
+“键盘与应用”页的概览、应用占比、活跃时间线和键盘热力图共用时段。时间线可单独选择时段，页面顶部切换时段后恢复跟随。活跃日历位于应用占比与时间线之间，默认展开，可手动收起。日历支持最近一年和指定年份，选中某日可查看当天的全部统计，再返回原时段。AI 活动独立选择时段。
+
+日期按本机日历和时区计算。“本周”从周一零点开始，“近 7 天”和“近 30 天”分别包含今天及之前的 6 天和 29 天。“键盘与应用”、活跃时间线、AI 活动和任务回顾的自定义时段最多为 14 个自然日，包含首尾日期。选择首日后，可向前或向后选择另一个日期，超出范围的日期置灰。
+
+AI 活动的“本月”从当月 1 日开始。“最近一月”从上个月同一日期的次日开始，若上月没有对应日期，则从本月 1 日开始。两者均包含今天，独立于自定义时段的 14 天上限。例如在 1 月 1 日，“本月”只包含当天，“最近一月”包含上一年 12 月 2 日至当天。
+
+跨日区间按实际覆盖时间分配。例如 23:59:58 短按一次，5 秒窗口会给前一天分配 2 秒、后一天分配 3 秒，按键次数只记在前一天。夏令时切换按实际经过时长处理，不假定每天固定为 24 小时。
 
 ### Fn 按住时长
 
@@ -244,6 +269,7 @@ Fn（键码 `63`）的实际按住区间单独合并、裁剪和汇总，**不�
 - **实时长按**：当前连接中实际观察到的按下，可在尚未松开时持续累计到当前时刻。断开连接后停止使用该连接的实时事件；历史库里没有配对松开记录的孤立按下只保留短窗口，不无限累加。
 - **跨范围读取**：查询会考虑范围开始前一个窗口内的按下，以及范围结束后、当前时刻以前补到的松开事件，恢复跨边界的按住区间，再裁剪到选定范围。不能只读取范围内的行后直接累加 `hold_ms`。
 - **应用排行**：使用同样的短窗口与按住区间规则，按事件记录的 `app` 分别求并集。尚未松开的长按在配对落盘后补全；不同应用的窗口可能重叠，各应用时长之和可能超过全局活跃时长。
+- **应用活跃度**按所选时段内全部应用的活跃时长之和计算占比。超过 6 个应用时，工作台展示前 5 个，其余合并为“其他”。点开“其他”可查看各应用的时长、按键次数和占全部应用的比例。菜单栏小窗仍显示完整列表。
 - **缓存与分享**：历史日缓存保留相同计算规则，新增跨日松开事件会使相关日期重新计算；当天及受实时事件影响的日期继续现算。分享图的各区块统一使用一份已提交的数据库快照，不包含尚未落盘的实时事件。
 
 计算实现见 [ActivityModels.swift](apps/toccata-studio/Sources/ActivityModels.swift)、[StatsRepository.swift](apps/toccata-studio/Sources/StatsRepository.swift) 与 [DailyStatisticsCache.swift](apps/toccata-studio/Sources/DailyStatisticsCache.swift)；协议与数据库字段见 [shared/protocol.md](shared/protocol.md)。现有边界用例位于 `ActivityTests.swift`、`StatsRepositoryTests.swift` 和 `DailyStatisticsCacheTests.swift`。
@@ -263,6 +289,9 @@ Fn（键码 `63`）的实际按住区间单独合并、裁剪和汇总，**不�
 | 任务日期、日历与回顾 | `TaskCalendarModel.swift`、`TaskCalendarView.swift`、`TaskReviewRange.swift`、`TaskReviewSnapshot.swift` |
 | Markdown 详情编辑 | `TaskMarkdown.swift`、`MarkdownTextEditor.swift` |
 | 活跃统计、排行与缓存 | `ActivityModels.swift`、`ActivityRepository.swift`、`StatsRepository.swift`、`DailyStatisticsCache.swift` |
+| 键盘与应用、活跃时间线与日历 | `ActivityView.swift`、`AppUsageDistributionView.swift`、`ActivityTimelineView.swift`、`CalendarHeatmapView.swift` |
+| AI 活动授权、本机用量读取与缓存 | `AIConsentView.swift`、`AIActivityStore.swift`、`AIUsageIndex.swift`、`AIMessageReader.swift`、`AICodexReader.swift`、`AIOpenCodeReader.swift`、`AIKimiReader.swift`、`AIZCodeReader.swift` |
+| AI 活动趋势、总 Token 与工具占比 | `AIUsage.swift`、`AIActivitySeries.swift`、`AIActivityView.swift`、`AIComparisonView.swift`、`AIToolDistributionView.swift` |
 | 键盘热力图与实时反馈 | `KeyboardLayout.swift`、`KeyboardHeatmapView.swift`、`LiveKeyboardHeatmapView.swift`、`LiveKeyboardFeedback.swift` |
 | 分享图片 | `ActivityShareSnapshot.swift`、`ActivityShareCard.swift`、`ActivitySharePopover.swift` |
 | 语言、外观与动画 | `LanguageSettings.swift`、`AppearanceSettings.swift`、`WorkspaceMotion.swift` |

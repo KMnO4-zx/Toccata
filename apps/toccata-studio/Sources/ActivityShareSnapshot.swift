@@ -32,7 +32,7 @@ struct ActivityShareSnapshot {
         let database = try Database(url: url)
         return try database.readSnapshot {
             let activity = ActivityRepository(url: url, policy: policy, calendar: calendar)
-                .snapshot(range: .custom(dates), now: now, database: database)
+                .snapshot(range: range, now: now, database: database)
             if let message = activity.errorMessage { throw ActivityShareError.readFailed(message) }
             let apps = try StatsRepository(url: url, policy: policy)
                 .topApps(interval: interval, limit: 6, now: now, database: database)
