@@ -134,6 +134,8 @@
   "六": "S",
   "日": "S",
   "选择日期": "Choose a date",
+  "最多 {0} 天（含首尾）": "Up to {0} days, inclusive",
+  "重选开始日期": "Reset start date",
   "在日历上选择要查看的日期": "Select a date on the calendar",
   "选择结束日期，也可以再次点击同一天": "Choose the end date, or click the same day again",
   "选择开始日期，再选择结束日期": "Choose a start date, then an end date",

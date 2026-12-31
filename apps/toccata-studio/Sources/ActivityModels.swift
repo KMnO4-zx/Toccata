@@ -46,7 +46,7 @@ enum ActivityRange: Hashable, CaseIterable, Identifiable {
             let weekday = calendar.component(.weekday, from: today)
             start = calendar.date(byAdding: .day, value: -((weekday + 5) % 7), to: today) ?? today
         case .custom(let dates):
-            return dates.interval(calendar: calendar)
+            return dates.limitedCustomRange(calendar: calendar).interval(calendar: calendar)
         }
         let end = calendar.date(byAdding: .day, value: 1, to: today) ?? now
         return DateInterval(start: start, end: end)

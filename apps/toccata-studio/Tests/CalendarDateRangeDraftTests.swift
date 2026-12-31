@@ -89,4 +89,91 @@ final class CalendarDateRangeDraftTests: XCTestCase {
                                              referenceDate: date(26), calendar: calendar)
         XCTAssertEqual(reopened.selectedRange(calendar: calendar), committed)
     }
+
+    func testFourteenDaysInclusiveInEitherDirectionAcrossNewYear() {
+        let reference = date(31, month: 1, year: 2027)
+        let first = date(25, month: 12, hour: 23)
+        let last = date(7, month: 1, year: 2027, hour: 1)
+        for (anchor, valid, tooFar) in [(first, last, date(8, month: 1, year: 2027)),
+                                        (last, first, date(24, month: 12))] {
+            var draft = CalendarDateRangeDraft(initialRange: range(reference, reference),
+                                               referenceDate: reference, calendar: calendar)
+            XCTAssertTrue(draft.select(anchor, through: reference, calendar: calendar))
+            let pending = draft
+            XCTAssertFalse(draft.canSelect(tooFar, through: reference, calendar: calendar))
+            XCTAssertFalse(draft.select(tooFar, through: reference, calendar: calendar))
+            XCTAssertEqual(draft, pending)
+            XCTAssertNil(draft.selectedRange(calendar: calendar))
+            XCTAssertTrue(draft.canSelect(valid, through: reference, calendar: calendar))
+            XCTAssertTrue(draft.select(valid, through: reference, calendar: calendar))
+            XCTAssertEqual(draft.selectedRange(calendar: calendar), range(first, last))
+            XCTAssertTrue(draft.canSelect(reference, through: reference, calendar: calendar))
+        }
+    }
+
+    func testResetAllowsAnUnrelatedStartDateWithoutApplyingAPartialRange() {
+        let reference = date(30)
+        var draft = CalendarDateRangeDraft(initialRange: range(date(24), reference),
+                                           referenceDate: reference, calendar: calendar)
+        XCTAssertTrue(draft.select(date(1), through: reference, calendar: calendar))
+        XCTAssertFalse(draft.canSelect(date(30), through: reference, calendar: calendar))
+        draft.clearSelection()
+        XCTAssertFalse(draft.choosingEnd)
+        XCTAssertNil(draft.selectedRange(calendar: calendar))
+        XCTAssertTrue(draft.select(date(30), through: reference, calendar: calendar))
+        XCTAssertTrue(draft.choosingEnd)
+        XCTAssertTrue(draft.select(date(17), through: reference, calendar: calendar))
+        XCTAssertEqual(draft.selectedRange(calendar: calendar), range(date(17), date(30)))
+    }
+
+    func testDayLimitUsesLocalDatesAcrossBothDaylightSavingChanges() throws {
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        for (month, hours) in [(3, 335), (11, 337)] {
+            func day(_ number: Int) throws -> Date {
+                try XCTUnwrap(local.date(from: DateComponents(year: 2026, month: month, day: number)))
+            }
+            let first = try day(1)
+            let reference = try day(20)
+            var draft = CalendarDateRangeDraft(
+                initialRange: CalendarDateRange(start: first, end: first, calendar: local),
+                referenceDate: reference, calendar: local
+            )
+            XCTAssertTrue(draft.select(first, through: reference, calendar: local))
+            XCTAssertFalse(draft.select(try day(15), through: reference, calendar: local))
+            XCTAssertTrue(draft.select(try day(14), through: reference, calendar: local))
+            let selected = try XCTUnwrap(draft.selectedRange(calendar: local))
+            XCTAssertEqual(selected.interval(calendar: local).duration, Double(hours * 3600))
+        }
+    }
+
+    func testOversizedInitialRangeKeepsFourteenDaysEndingOnLastAvailableDate() {
+        let reference = date(26)
+        for (end, expected) in [(date(24), range(date(11), date(24))),
+                                (date(31), range(date(13), reference))] {
+            let draft = CalendarDateRangeDraft(initialRange: range(date(1), end),
+                                               referenceDate: reference, calendar: calendar)
+            XCTAssertEqual(draft.selectedRange(calendar: calendar), expected)
+        }
+    }
+
+    func testActivityAndReviewAlsoLimitProgrammaticallySuppliedCustomDates() {
+        let input = range(date(1), date(24))
+        let expected = range(date(11), date(24))
+        XCTAssertEqual(ActivityRange.custom(input).interval(now: date(26), calendar: calendar),
+                       expected.interval(calendar: calendar))
+        XCTAssertEqual(TaskReviewRange.custom(input).dateRange(relativeTo: date(26), calendar: calendar),
+                       expected)
+    }
+
+    func testSingleDayPickerAndThirtyDayPresetKeepTheirOriginalBounds() {
+        let reference = date(30)
+        var draft = CalendarDateRangeDraft(initialRange: range(date(1), reference),
+                                           referenceDate: reference, selectionMode: .singleDay, calendar: calendar)
+        XCTAssertEqual(draft.selectedRange(calendar: calendar), range(reference, reference))
+        XCTAssertTrue(draft.select(date(1), through: reference, calendar: calendar))
+        XCTAssertEqual(draft.selectedRange(calendar: calendar), range(date(1), date(1)))
+        XCTAssertEqual(TimeRange.month.interval(now: reference, calendar: calendar),
+                       DateInterval(start: date(1, hour: 0), end: date(31, hour: 0)))
+    }
 }

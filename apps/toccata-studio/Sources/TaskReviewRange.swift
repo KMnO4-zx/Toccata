@@ -19,7 +19,7 @@ enum TaskReviewRange: Hashable {
             let interval = period.interval(relativeTo: referenceDate, calendar: calendar)
             return CalendarDateRange(start: interval.start, end: interval.end, calendar: calendar)
         case .custom(let selected):
-            return CalendarDateRange(start: selected.start, end: selected.end, calendar: calendar)
+            return selected.limitedCustomRange(calendar: calendar)
         }
     }
 }

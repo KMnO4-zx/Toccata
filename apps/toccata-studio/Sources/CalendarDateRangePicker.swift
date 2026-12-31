@@ -27,27 +27,35 @@ struct CalendarDateRangePicker: View {
         let draft = CalendarDateRangeDraft(initialRange: initialRange, referenceDate: referenceDate,
                                           selectionMode: selectionMode)
         _draft = State(initialValue: draft)
-        _displayedMonth = State(initialValue: TaskCalendarModel.month(byAdding: 0, to: draft.end ?? draft.start))
+        _displayedMonth = State(initialValue: TaskCalendarModel.month(byAdding: 0, to: draft.end ?? referenceDate))
     }
 
     var body: some View {
         let _ = interfaceLanguage.language
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(selectionMode == .range ? L10n.tr("自定义时段") : L10n.tr("选择日期"))
-                    .font(.system(size: 17, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
+                HStack {
+                    Text(selectionMode == .range ? L10n.tr("自定义时段") : L10n.tr("选择日期"))
+                        .font(.system(size: 17, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    if selectionMode == .range {
+                        Spacer(minLength: 4)
+                        Text(limitHint)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Text(selectionMode == .singleDay ? L10n.tr("在日历上选择要查看的日期") :
-                     (draft.end == nil ? L10n.tr("选择结束日期，也可以再次点击同一天") : L10n.tr("选择开始日期，再选择结束日期")))
+                     (draft.choosingEnd ? L10n.tr("选择结束日期，也可以再次点击同一天") : L10n.tr("选择开始日期，再选择结束日期")))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
 
             HStack(spacing: 10) {
                 dateSummary(selectionMode == .range ? L10n.tr("开始") : L10n.tr("日期"), date: draft.start,
-                            active: selectionMode == .singleDay || draft.end != nil)
+                            active: !draft.choosingEnd)
                 if selectionMode == .range {
-                    dateSummary(L10n.tr("结束"), date: draft.end, active: draft.end == nil)
+                    dateSummary(L10n.tr("结束"), date: draft.end, active: draft.choosingEnd)
                 }
             }
 
@@ -60,10 +68,16 @@ struct CalendarDateRangePicker: View {
 
             HStack(spacing: 10) {
                 if selectionMode == .range, let range = draft.selectedRange(calendar: calendar) {
-                    let days = (calendar.dateComponents([.day], from: range.start, to: range.end).day ?? 0) + 1
+                    let days = range.dayCount(calendar: calendar)
                     Text(L10n.tr("已选 \(days) 天"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
+                } else if draft.choosingEnd {
+                    Button(L10n.tr("重选开始日期")) {
+                        draft.clearSelection()
+                    }
+                    .buttonStyle(.link)
+                    .accessibilityIdentifier("calendar-date-range-restart")
                 }
                 Spacer(minLength: 0)
                 Button(L10n.tr("取消"), action: onCancel)
@@ -73,7 +87,7 @@ struct CalendarDateRangePicker: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(draft.end == nil)
+                .disabled(draft.selectedRange(calendar: calendar) == nil)
                 .accessibilityIdentifier("calendar-date-range-apply")
             }
             .controlSize(.regular)
@@ -82,6 +96,10 @@ struct CalendarDateRangePicker: View {
         .frame(width: 340)
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear(perform: resetDraft)
+    }
+
+    private var limitHint: String {
+        L10n.tr("最多 \(CalendarDateRange.maximumCustomDays) 天（含首尾）")
     }
 
     private func dateSummary(_ title: String, date: Date?, active: Bool) -> some View {
@@ -157,10 +175,11 @@ struct CalendarDateRangePicker: View {
         let isStart = day == draft.start
         let isEnd = day == draft.end
         let endpoint = isStart || isEnd
-        let inRange = day >= draft.start && day <= (draft.end ?? draft.start)
+        let inRange = draft.start.map { day >= $0 && day <= (draft.end ?? $0) } ?? false
         let isToday = calendar.isDate(day, inSameDayAs: referenceDate)
-        let canSelect = day <= calendar.startOfDay(for: referenceDate)
-        let hasSpan = draft.end.map { $0 > draft.start } ?? false
+        let canSelect = draft.canSelect(day, through: referenceDate, calendar: calendar)
+        let isFuture = day > calendar.startOfDay(for: referenceDate)
+        let hasSpan = draft.end != nil && draft.end != draft.start
         let selectionLabel: String
         if selectionMode == .singleDay && endpoint { selectionLabel = L10n.tr("已选日期") }
         else if isStart && isEnd { selectionLabel = L10n.tr("开始和结束日期") }
@@ -191,7 +210,8 @@ struct CalendarDateRangePicker: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 30)
-            .opacity(canSelect ? (cell.isInDisplayedMonth ? 1 : 0.4) : 0.22)
+            .opacity(canSelect ? (cell.isInDisplayedMonth ? 1 : 0.5) : 0.22)
+            .animation(reduceMotion ? nil : WorkspaceMotion.detailChange, value: canSelect)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -199,7 +219,8 @@ struct CalendarDateRangePicker: View {
         .accessibilityLabel(fullDateLabel(day))
         .accessibilityValue(selectionLabel)
         .accessibilityHint(canSelect ? (selectionMode == .singleDay ? L10n.tr("选择此日期") :
-                             (draft.end == nil ? L10n.tr("选择为结束日期") : L10n.tr("选择为开始日期"))) : L10n.tr("未来日期不可选"))
+                             (draft.choosingEnd ? L10n.tr("选择为结束日期") : L10n.tr("选择为开始日期"))) :
+                             (isFuture ? L10n.tr("未来日期不可选") : limitHint))
         .accessibilityAddTraits(inRange ? .isSelected : [])
         .accessibilityIdentifier("calendar-date-\(dateLabel(day))")
     }
@@ -207,7 +228,7 @@ struct CalendarDateRangePicker: View {
     private func resetDraft() {
         draft = CalendarDateRangeDraft(initialRange: initialRange, referenceDate: referenceDate,
                                        selectionMode: selectionMode, calendar: calendar)
-        displayedMonth = TaskCalendarModel.month(byAdding: 0, to: draft.end ?? draft.start, calendar: calendar)
+        displayedMonth = TaskCalendarModel.month(byAdding: 0, to: draft.end ?? referenceDate, calendar: calendar)
     }
 
     private func moveMonth(_ offset: Int) {
