@@ -119,6 +119,7 @@ final class TaskStore: ObservableObject {
     func addTask(title: String, details: String = "", plannedDate: Date? = nil,
                  parentID: String? = nil) -> String? {
         guard let title = validatedText(title, error: L10n.tr("请先填写任务名称。")) else { return nil }
+        let details = TodoTask.normalizedDetails(details)
         let id = UUID().uuidString
         let timestamp = now()
         let succeeded = write { database in
@@ -140,6 +141,7 @@ final class TaskStore: ObservableObject {
     @discardableResult
     func updateTask(id: String, title: String, details: String, plannedDate: Date?) -> Bool {
         guard let title = validatedText(title, error: L10n.tr("任务名称不能为空。")) else { return false }
+        let details = TodoTask.normalizedDetails(details)
         let timestamp = now()
         return write { database in
             guard try database.taskExists(id: id) else { throw TaskStoreError.taskMissing }

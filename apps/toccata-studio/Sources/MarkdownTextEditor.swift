@@ -96,6 +96,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
             color: var(--editor-selection-text);
         }
         p { margin: 0 0 8px; }
+        .spacing { white-space: pre-wrap; }
         h1, h2, h3, h4, h5, h6 { margin: 0 0 8px; line-height: 1.35; }
         h1 { font-size: 18px; }
         h2 { font-size: 16px; }
@@ -174,6 +175,13 @@ struct MarkdownTextEditor: NSViewRepresentable {
             return value.replace(/~~([^~]+)~~/g, '<del>$1</del>');
         }
 
+        function plainParagraph(text) {
+            // Limit pre-wrap to indentation and hard breaks. Applying it to
+            // the whole paragraph changes WebKit's Shift+Return behavior.
+            const content = inline(text).replace(/(^[ \\t]+| {2,}\\n[ \\t]*)/g, '<span class="spacing">$1</span>');
+            return '<p>' + content + '</p>';
+        }
+
         function parse(markdown, preservePlainLines = false) {
             const lines = markdown.replace(/\\r\\n/g, '\\n').split('\\n');
             const output = [];
@@ -183,9 +191,9 @@ struct MarkdownTextEditor: NSViewRepresentable {
                 if (!line) {
                     const start = index;
                     while (index < lines.length && !lines[index].trim()) { index += 1; }
-                    // Two newlines separate paragraphs. Additional empty
-                    // paragraphs, including the last editing line, must survive
-                    // saving and opening the editor again.
+                    // Two newlines separate paragraphs. Preserve additional empty
+                    // paragraphs in live drafts, including the line being edited.
+                    // The task handles trimming when it persists the description.
                     const blankLines = index - start;
                     const onlyBlankParagraphs = start === 0 && index === lines.length;
                     const emptyParagraphs = onlyBlankParagraphs && markdown.length
@@ -253,13 +261,17 @@ struct MarkdownTextEditor: NSViewRepresentable {
                 }
                 const paragraph = [];
                 while (index < lines.length && lines[index].trim() && !isBlockStart(lines[index].trim())) {
-                    paragraph.push(lines[index].trim());
+                    paragraph.push(lines[index]);
                     index += 1;
                 }
                 if (preservePlainLines) {
-                    output.push(...paragraph.map(line => '<p>' + inline(line) + '</p>'));
+                    output.push(...paragraph.map(plainParagraph));
                 } else {
-                    output.push('<p>' + inline(paragraph.join(' ')) + '</p>');
+                    // Ordinary soft breaks join with a space. Keep indentation
+                    // and Markdown hard breaks (two spaces before the newline).
+                    const text = paragraph.reduce((previous, next) =>
+                        previous + (previous.endsWith('  ') ? '\\n' : ' ') + next);
+                    output.push(plainParagraph(text));
                 }
             }
             return output.join('');
@@ -664,21 +676,45 @@ struct MarkdownTextEditor: NSViewRepresentable {
             }
         }
 
-        function normalizeEditor() {
+        // Finish in place so leaving the field doesn't reparse the entire
+        // document or replace the nodes used by WebKit's editing history.
+        function trimEditingTail() {
+            while (editor.lastChild) {
+                const block = editor.lastChild;
+                const source = blockMarkdown(block, false);
+                if ((block.nodeType === Node.TEXT_NODE || ['P', 'DIV'].includes(block.tagName))
+                    && !source.trim()) {
+                    block.remove();
+                    continue;
+                }
+                // Spaces before a closing Markdown delimiter are content.
+                if (source.trimEnd() === source) { return; }
+                const line = ['UL', 'OL'].includes(block.tagName) ? block.lastElementChild : block;
+                const text = line?.nodeType === Node.TEXT_NODE ? line : line?.lastChild;
+                if (text?.nodeType === Node.TEXT_NODE) {
+                    const end = text.data.trimEnd().length;
+                    if (end < text.length) { text.deleteData(end, text.length - end); }
+                }
+                return;
+            }
+        }
+
+        function normalizeEditor(finishing = false) {
             if (composing) { return; }
             clearTimeout(normalizeTimer);
             const caret = captureCaret();
             normalizeRootTextBlocks(caret);
             formatInlineElements(caret);
             formatBlocks(caret);
+            if (finishing) { trimEditingTail(); }
             notify();
-            restoreCaret(caret);
+            if (!finishing) { restoreCaret(caret); }
         }
 
-        function flushEditor() {
+        function flushEditor(finishing = false) {
             clearTimeout(normalizeTimer);
             if (composing) { notify(); }
-            else { normalizeEditor(); }
+            else { normalizeEditor(finishing); }
         }
 
         function focusEditor() {
@@ -748,7 +784,7 @@ struct MarkdownTextEditor: NSViewRepresentable {
             }
         });
         editor.addEventListener('blur', () => {
-            flushEditor();
+            flushEditor(true);
             if (window.webkit && window.webkit.messageHandlers.focusChanged) {
                 window.webkit.messageHandlers.focusChanged.postMessage(false);
             }

@@ -218,7 +218,7 @@ struct TaskDetailView: View {
         VStack(alignment: .leading, spacing: 11) {
             sectionHeading(L10n.tr("详情"), symbol: "text.alignleft")
             MarkdownTextEditor(
-                text: $draft.details,
+                text: $draft.editorText,
                 placeholder: L10n.tr("补充背景、链接，或写下你打算怎么做…"),
                 isFocused: Binding(
                     get: { detailsFocused },
@@ -366,7 +366,7 @@ struct TaskDetailView: View {
             if let current = store.task(id: task.id) {
                 let savedDraft = TaskDetailDraft(task: current)
                 if validTitle { draft.title = savedDraft.title }
-                draft.details = savedDraft.details
+                if draft.details != savedDraft.details { draft.editorText = savedDraft.details }
                 draft.hasDate = savedDraft.hasDate
                 draft.date = savedDraft.date
                 baseline = savedDraft
@@ -388,7 +388,9 @@ struct TaskDetailView: View {
         // Another window may edit this task. Only preserve fields edited here;
         // completion changes must never reset an in-flight draft.
         if draft.title == baseline.title { draft.title = remote.title }
-        if draft.details == baseline.details { draft.details = remote.details }
+        if draft.details == baseline.details, remote.details != baseline.details {
+            draft.editorText = remote.details
+        }
         if draft.optionalDate == baseline.optionalDate {
             draft.hasDate = remote.hasDate
             draft.date = remote.date
@@ -429,7 +431,9 @@ struct TaskDetailView: View {
 
 private struct TaskDetailDraft: Equatable {
     var title: String
-    var details: String
+    // Keep the live editing line out of persistence without moving the caret during autosave.
+    var editorText: String
+    var details: String { TodoTask.normalizedDetails(editorText) }
     var hasDate: Bool
     var date: Date
 
@@ -437,7 +441,7 @@ private struct TaskDetailDraft: Equatable {
 
     init(task: TodoTask) {
         title = task.title
-        details = task.details
+        editorText = task.details
         hasDate = task.plannedDate != nil
         date = task.plannedDate ?? Calendar.current.startOfDay(for: Date())
     }
@@ -475,7 +479,7 @@ private final class TaskDraftBuffer: PendingDraftSaving {
         // since this editor was unloaded. The restored view starts at this baseline.
         let current = TaskDetailDraft(task: task)
         if entry.draft.title == entry.baseline.title { entry.draft.title = current.title }
-        if entry.draft.details == entry.baseline.details { entry.draft.details = current.details }
+        if entry.draft.details == entry.baseline.details { entry.draft.editorText = current.details }
         if entry.draft.optionalDate == entry.baseline.optionalDate {
             entry.draft.hasDate = current.hasDate
             entry.draft.date = current.date

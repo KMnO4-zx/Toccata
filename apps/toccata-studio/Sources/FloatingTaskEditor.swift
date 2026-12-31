@@ -50,7 +50,9 @@ private struct FloatingTaskEditorContent: View {
     }
 
     private var children: [TodoTask] { store.children(of: task.id) }
-    private var hasChanges: Bool { draft != baseline }
+    private var hasChanges: Bool {
+        draft.title != baseline.title || draft.details != baseline.details || draft.plannedDate != baseline.plannedDate
+    }
     private var validTitle: Bool { !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
@@ -244,14 +246,14 @@ private struct FloatingTaskEditorContent: View {
         if children.isEmpty && !showsChildComposer {
             return max(70, available - (task.parentID == nil ? 76 : 98))
         }
-        if draft.details.isEmpty { return descriptionFocused ? 58 : 26 }
-        let lines = draft.details.split(separator: "\n", omittingEmptySubsequences: false).count
+        if draft.editorText.isEmpty { return descriptionFocused ? 58 : 26 }
+        let lines = draft.editorText.split(separator: "\n", omittingEmptySubsequences: false).count
         return min(84, max(42, CGFloat(lines) * 18 + 12))
     }
 
     private func descriptionEditor(height: CGFloat) -> some View {
         MarkdownTextEditor(
-            text: $draft.details,
+            text: $draft.editorText,
             placeholder: L10n.tr("写下任务描述…"),
             isFocused: Binding(
                 get: { descriptionFocused },
@@ -439,7 +441,9 @@ private struct FloatingTaskEditorContent: View {
     private func synchronizeUneditedFields(from task: TodoTask) {
         let latest = FloatingEditorDraft(task: task)
         if draft.title == baseline.title { draft.title = latest.title }
-        if draft.details == baseline.details { draft.details = latest.details }
+        if draft.details == baseline.details, latest.details != baseline.details {
+            draft.editorText = latest.details
+        }
         if draft.plannedDate == baseline.plannedDate { draft.plannedDate = latest.plannedDate }
         baseline = latest
     }
@@ -468,6 +472,7 @@ private struct FloatingTaskEditorContent: View {
         saveFailed = !saved
         if saved, let updated = store.task(id: task.id) {
             if editedTitle { draft.title = updated.title }
+            if draft.details != updated.details { draft.editorText = updated.details }
             baseline = FloatingEditorDraft(task: updated)
             if hasChanges { FloatingEditorDrafts.shared.remember(taskID: task.id, draft: draft, baseline: baseline, store: store) }
             else { FloatingEditorDrafts.shared.discard(task.id) }
@@ -479,12 +484,13 @@ private struct FloatingTaskEditorContent: View {
 
 private struct FloatingEditorDraft: Equatable {
     var title: String
-    var details: String
+    var editorText: String
+    var details: String { TodoTask.normalizedDetails(editorText) }
     var plannedDate: Date?
 
     init(task: TodoTask) {
         title = task.title
-        details = task.details
+        editorText = task.details
         plannedDate = task.plannedDate
     }
 }
@@ -517,7 +523,7 @@ private final class FloatingEditorDrafts: PendingDraftSaving {
         guard let entry = entries[task.id] else { return nil }
         let current = FloatingEditorDraft(task: task)
         if entry.draft.title == entry.baseline.title { entry.draft.title = current.title }
-        if entry.draft.details == entry.baseline.details { entry.draft.details = current.details }
+        if entry.draft.details == entry.baseline.details { entry.draft.editorText = current.details }
         if entry.draft.plannedDate == entry.baseline.plannedDate { entry.draft.plannedDate = current.plannedDate }
         entry.baseline = current
         return entry.draft

@@ -166,6 +166,29 @@ final class TaskStoreTests: XCTestCase {
         XCTAssertEqual(restored.task(id: id)?.details, details)
     }
 
+    func testDetailsTrimOnlyFinalWhitespaceOnCreateAndUpdate() async throws {
+        let (store, _, url) = try fixture(at: date(19))
+        let markdown = "\n\n  第一段  \r\n\r\n第二段\n\n```swift\n    let value = 1\n```"
+        let ending = " \t\r\n\u{00A0}\n\u{3000}\n\n"
+        let id = try XCTUnwrap(store.addTask(title: "主任务", details: markdown + ending))
+        XCTAssertEqual(store.task(id: id)?.details, markdown)
+        XCTAssertEqual(try storedDetails(at: url), markdown)
+
+        XCTAssertTrue(store.updateTask(id: id, title: "主任务", details: "  修改后 📝" + ending, plannedDate: nil))
+        XCTAssertEqual(try storedDetails(at: url), "  修改后 📝")
+        let child = try XCTUnwrap(store.addTask(title: "子任务", details: ending, parentID: id))
+        XCTAssertEqual(TaskStore(databaseURL: url).task(id: child)?.details, "")
+    }
+
+    func testLegacyDetailsDisplayWithoutTrailingBlankLinesOrRewritingHistory() async throws {
+        let (store, _, url) = try fixture(at: date(19))
+        let id = try XCTUnwrap(store.addTask(title: "旧任务"))
+        try executeSQL("UPDATE tasks SET details = '原文  ' || char(10, 10)", at: url)
+        XCTAssertTrue(store.reload())
+        XCTAssertEqual(store.task(id: id)?.details, "原文")
+        XCTAssertEqual(try storedDetails(at: url), "原文  \n\n")
+    }
+
     func testReviewUsesRealCompletionTimeIncludesSubtasksAndExcludesFutureDates() async throws {
         let reference = date(21, hour: 15) // Wednesday, week begins October 19.
         let (store, clock, _) = try fixture(at: date(1))
@@ -254,6 +277,21 @@ final class TaskStoreTests: XCTestCase {
             INSERT INTO tasks (id, parent_id, title, details, planned_at, created_at, updated_at)
             VALUES ('\(id)', '\(parentID)', '\(title)', '', NULL, \(timestamp), \(timestamp))
             """, at: url)
+    }
+
+    private func storedDetails(at url: URL) throws -> String {
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let handle else {
+            throw NSError(domain: "TaskStoreTests", code: 1)
+        }
+        defer { sqlite3_close(handle) }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, "SELECT details FROM tasks", -1, &statement, nil) == SQLITE_OK else {
+            throw NSError(domain: "TaskStoreTests", code: 2)
+        }
+        defer { sqlite3_finalize(statement) }
+        XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+        return String(cString: try XCTUnwrap(sqlite3_column_text(statement, 0)))
     }
 
     private func executeSQL(_ sql: String, at url: URL) throws {

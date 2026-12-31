@@ -20,7 +20,8 @@ struct TodoTask: Identifiable, Equatable {
         self.id = id
         self.parentID = parentID
         self.title = title
-        self.details = details
+        // Existing databases may still contain the final empty editing paragraph.
+        self.details = Self.normalizedDetails(details)
         self.plannedDate = plannedDate
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -30,6 +31,13 @@ struct TodoTask: Identifiable, Equatable {
     }
 
     var isCompleted: Bool { completedAt != nil }
+
+    /// Keep leading indentation, Markdown line breaks and blank paragraphs inside the task.
+    static func normalizedDetails(_ text: String) -> String {
+        guard text.last?.isWhitespace == true else { return text }
+        guard let last = text.lastIndex(where: { !$0.isWhitespace }) else { return "" }
+        return String(text[...last])
+    }
 }
 
 enum TaskReviewPeriod: String, CaseIterable, Identifiable {

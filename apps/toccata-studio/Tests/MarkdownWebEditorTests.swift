@@ -91,7 +91,7 @@ final class MarkdownWebEditorTests: XCTestCase {
         XCTAssertEqual(continued, "给 Agentic RL Lab 做贡献\n\n第二行")
     }
 
-    func testEmptyLineSurvivesBindingEchoFlushAndReopening() async throws {
+    func testLiveDraftPreservesEmptyLineAcrossBindingEchoFlushAndReopening() async throws {
         let (editor, coordinator, state) = try await loadCoordinatedEditor()
         _ = try await evaluate(editor, "focusEditor(); document.execCommand('insertText', false, '第一行');")
         try await Task.sleep(nanoseconds: 350_000_000)
@@ -147,6 +147,26 @@ final class MarkdownWebEditorTests: XCTestCase {
         _ = try await evaluate(editor, "focusEditor(); insertPlainText('第一行\\n第二行'); normalizeEditor();")
         let markdown = try await evaluate(editor, "getMarkdown()")
         XCTAssertEqual(markdown, "第一行\n\n第二行")
+    }
+
+    func testPlainParagraphIndentationAndHardBreaksSurviveReopening() async throws {
+        let editor = try await loadEditor()
+        let source = "第一段\n\n　　第二段  \n\n  第三段  \n下一行"
+        _ = try await evaluate(editor, "setMarkdown(\(MarkdownTextEditor.javascriptString(source))); normalizeEditor();")
+        let reopened = try await evaluate(editor, "getMarkdown()")
+        XCTAssertEqual(reopened, source)
+    }
+
+    func testBlurPreservesSpacesInsideInlineCode() async throws {
+        let editor = try await loadEditor()
+        // This standalone web view has no key window to deliver a focus change.
+        // The two window integration tests below exercise native focus and blur.
+        _ = try await evaluate(editor, """
+            editor.innerHTML = '<code>code  </code><p><br></p>';
+            editor.dispatchEvent(new FocusEvent('blur'));
+        """)
+        let markdown = try await evaluate(editor, "getMarkdown()")
+        XCTAssertEqual(markdown, "`code  `")
     }
 
     func testShiftReturnKeepsOneNewLineAfterPausing() async throws {
@@ -352,6 +372,36 @@ final class MarkdownWebEditorTests: XCTestCase {
         try await assertContinuousEditing(view, store: store, id: id)
     }
 
+    func testBlurAndRefocusTrimOnlyTheEndWithoutReplacingOtherParagraphs() async throws {
+        let (store, id, task) = try focusFixture()
+        let view = TaskDetailView(task: task, onSelect: { _ in }).environmentObject(store)
+        let (window, editor) = try await loadWindowEditor(view)
+        defer {
+            window.makeFirstResponder(nil)
+            window.contentView = nil
+            window.close()
+        }
+        window.makeFirstResponder(editor)
+        _ = try await evaluate(editor, """
+            focusEditor();
+            editor.innerHTML = '<p>第一段</p><p>　　第二段  </p><p>末段  </p><p><br></p>';
+            window.originalParagraph = editor.children[1];
+            normalizeEditor();
+        """)
+        let expected = "第一段\n\n　　第二段  \n\n末段"
+        try await waitForDetails(expected, store: store, id: id)
+        XCTAssertEqual(store.task(id: id)?.details, expected)
+        _ = try await evaluate(editor, "editor.blur();")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        _ = try await evaluate(editor, "focusEditor(); normalizeEditor();")
+        let text = try await evaluate(editor, "getMarkdown()")
+        let sameParagraph = try await evaluate(editor, "editor.children[1] === window.originalParagraph")
+        XCTAssertEqual(text, expected)
+        XCTAssertEqual(sameParagraph, "true")
+        try await Task.sleep(nanoseconds: 550_000_000)
+        XCTAssertEqual(store.task(id: id)?.details, expected)
+    }
+
     func testFloatingDetailKeepsFocusAfterDraftUpdates() async throws {
         let (store, id, _) = try focusFixture()
         let presentation = MenuTaskPresentation()
@@ -405,14 +455,38 @@ final class MarkdownWebEditorTests: XCTestCase {
         XCTAssertEqual(committedFocus, "editor")
         XCTAssertEqual(store.task(id: id)?.details, "ab你！")
 
-        _ = try await evaluate(editor, "document.execCommand('insertParagraph', false);")
-        try await waitForDetails("ab你！\n\n", store: store, id: id)
-        try await Task.sleep(nanoseconds: 500_000_000)
-        XCTAssertEqual(store.task(id: id)?.details, "ab你！\n\n")
+        // Autosave a real content change followed by Return. The list gets no
+        // trailing blank line, but typing after a pause must stay on that line.
+        _ = try await evaluate(editor, """
+            document.execCommand('insertText', false, '第一行');
+            document.execCommand('insertParagraph', false);
+        """)
+        let firstLine = "ab你！第一行"
+        try await waitForDetails(firstLine, store: store, id: id)
+        XCTAssertEqual(store.task(id: id)?.details, firstLine)
+        let editing = try await evaluate(editor, "getMarkdown()")
+        XCTAssertEqual(editing, firstLine + "\n\n")
         _ = try await evaluate(editor, "document.execCommand('insertText', false, '下一行');")
-        try await waitForDetails("ab你！\n\n下一行", store: store, id: id)
+        try await waitForDetails(firstLine + "\n\n下一行", store: store, id: id)
         let multilineMarkdown = try await evaluate(editor, "getMarkdown()")
-        XCTAssertEqual(multilineMarkdown, "ab你！\n\n下一行")
+        XCTAssertEqual(multilineMarkdown, firstLine + "\n\n下一行")
+        XCTAssertEqual(store.task(id: id)?.details, multilineMarkdown)
+
+        let lastUpdate = store.task(id: id)?.updatedAt
+        _ = try await evaluate(editor, "document.execCommand('insertParagraph', false);")
+        try await Task.sleep(nanoseconds: 850_000_000)
+        let pendingLine = try await evaluate(editor, "getMarkdown()")
+        XCTAssertEqual(pendingLine, multilineMarkdown + "\n\n")
+        XCTAssertEqual(store.task(id: id)?.updatedAt, lastUpdate)
+        _ = try await evaluate(editor, "editor.blur();")
+        for _ in 0..<40 {
+            if try await evaluate(editor, "getMarkdown()") == multilineMarkdown { break }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        let afterBlur = try await evaluate(editor, "getMarkdown()")
+        let stillFocused = try await evaluate(editor, "document.activeElement === editor")
+        XCTAssertEqual(afterBlur, multilineMarkdown)
+        XCTAssertEqual(stillFocused, "false")
         XCTAssertEqual(store.task(id: id)?.details, multilineMarkdown)
     }
 
