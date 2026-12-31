@@ -9,7 +9,7 @@ struct CaptureStatusView: View {
     var body: some View {
         let _ = interfaceLanguage.language
         Group {
-#if TOCCATA_DEMO
+#if TOCCATA_DEMO || TOCCATA_TEST_APP
             Label(L10n.tr("演示数据"), systemImage: "sparkles")
                 .foregroundStyle(.secondary)
 #else

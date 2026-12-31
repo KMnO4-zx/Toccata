@@ -46,7 +46,7 @@
 ## 验证改动
 
 - 所有改动先运行 `git diff --check`，文档改动检查链接和资源路径。
-- macOS 改动按 [验证与调试](develop.md#验证与调试) 运行相关测试。构建和打包使用 macOS SDK **26.5**，与现有界面验证环境一致。
+- macOS 改动按 [验证与调试](develop.md#验证与调试) 运行相关测试。本地构建、交互验证和发布工作流统一使用 **Xcode 27.3 / macOS SDK 27.3**。用 `./scripts/build-app.sh --test` 生成独立测试版。
 - 存储和统计改动覆盖数据迁移、去重、跨日期边界及实时与历史结果的一致性。
 - Windows 改动提供实际 Windows 环境下的构建步骤和验证结果，注明系统版本、CPU 架构及使用的工具链。技术栈确定后，将命令维护到 [Windows 目录说明](apps/toccata-windows/README.md)。
 
@@ -60,4 +60,4 @@ The Windows client is currently in planning and has no runnable implementation. 
 
 Include the related issue, the resulting behavior, build instructions, test results, and screenshots for UI changes. Windows contributions should state the Windows version, CPU architecture, and toolchain used. Keep keyboard activity records local; capture must not take screenshots, record audio, or save typed text.
 
-For macOS builds, use macOS SDK **26.5** and the commands in the [developer guide (Chinese)](develop.md). Run checks appropriate to the change, keep documentation links working, and update Chinese and English text together.
+Use **Xcode 27.3 and macOS SDK 27.3** for local builds, interactive testing and release CI. Run `./scripts/build-app.sh --test` to build an isolated test app. Follow the [developer guide (Chinese)](develop.md), run checks appropriate to the change, keep documentation links working, and update Chinese and English text together.

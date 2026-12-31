@@ -10,9 +10,9 @@ DEMO_OUTPUT="${1:-$DEMO_ROOT/images}"
 
 "$DEMO_ROOT/scripts/sync-assets.sh"
 swift build --package-path "$DEMO_PACKAGE" --scratch-path "$DEMO_BUILD/swift" \
-  --sdk "$SDKROOT" -c release -Xswiftc -DTOCCATA_DEMO
+  --sdk "$SDKROOT" --build-system "$TOCCATA_SWIFT_BUILD_SYSTEM" -c release -Xswiftc -DTOCCATA_DEMO
 DEMO_BIN="$(swift build --package-path "$DEMO_PACKAGE" --scratch-path "$DEMO_BUILD/swift" \
-  --sdk "$SDKROOT" -c release -Xswiftc -DTOCCATA_DEMO --show-bin-path)"
+  --sdk "$SDKROOT" --build-system "$TOCCATA_SWIFT_BUILD_SYSTEM" -c release -Xswiftc -DTOCCATA_DEMO --show-bin-path)"
 verify_toccata_macos_sdk "$DEMO_BIN/toccata-studio"
 mkdir -p "$DEMO_APP/Contents/MacOS" "$DEMO_APP/Contents/Resources" "$DEMO_OUTPUT"
 cp "$DEMO_BIN/toccata-studio" "$DEMO_APP/Contents/MacOS/ToccataDemo"

@@ -75,7 +75,11 @@ final class TaskMenuController: NSObject, ObservableObject {
         storeSubscription = store.$tasks.receive(on: RunLoop.main).sink { [weak self] updated in
             guard let self else { return }
             let count = updated.filter { $0.parentID == nil && !$0.isCompleted }.count
+#if TOCCATA_TEST_APP
+            self.statusItem?.button?.title = count == 0 ? " Test" : " Test \(count)"
+#else
             self.statusItem?.button?.title = count == 0 ? "" : " \(count)"
+#endif
             guard let id = self.presentation.selectedTaskID,
                   !updated.contains(where: { $0.id == id }) else { return }
             self.hideEditor()

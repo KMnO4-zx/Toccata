@@ -1,9 +1,10 @@
-#if TOCCATA_DEMO
+#if TOCCATA_DEMO || TOCCATA_TEST_APP
 import AppKit
 import SwiftUI
 import SQLite3
 import ServiceManagement
 
+#if TOCCATA_DEMO
 /// Compiled only by scripts/render-demo.sh. The production lifecycle and the
 /// keyboard collector are never started, and every run gets fresh sample data.
 @main
@@ -301,10 +302,6 @@ private struct DemoCanvas: View {
     }
 }
 
-private enum DemoError: Error {
-    case message(String)
-}
-
 /// Screenshot runs never register login items or contact notification services.
 @MainActor
 private final class DemoLoginItemService: LoginItemServicing {
@@ -321,9 +318,32 @@ private final class DemoNotificationService: HydrationNotificationServicing {
     func send(_ notification: HydrationNotification) async throws {}
     func openSettings() {}
 }
+#endif
+
+private enum DemoError: Error {
+    case message(String)
+}
 
 @MainActor
-private enum DemoFixtures {
+enum DemoFixtures {
+#if TOCCATA_TEST_APP
+    static func prepareTestData(in store: TaskStore) {
+        let url = AppPaths.supportDirectory.appendingPathComponent("toccata.db")
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        do {
+            let now = Date()
+            if store.tasks.isEmpty {
+                // Keep the initial sample completions silent.
+                _ = try tasks(in: TaskStore(completionFeedback: {}), now: now)
+                _ = store.reload()
+            }
+            try keyboard(at: url, now: now)
+        } catch {
+            NSLog("Unable to prepare Toccata Test data: \(error)")
+        }
+    }
+#endif
+
     static func tasks(in store: TaskStore, now: Date) throws -> String {
         func add(_ title: String, details: String = "", date: Date? = nil,
                  parent: String? = nil, pinned: Bool = false, done: Bool = false) throws -> String {
@@ -389,7 +409,11 @@ private enum DemoFixtures {
         let keys: [Int32] = [49,49,49,49,49,49,14,14,14,14,0,0,0,1,1,1,2,2,2,3,4,5,6,7,8,9,11,
                             12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,
                             36,36,37,38,39,40,41,42,43,44,45,46,47,48,51,51,53,55,55,55,56,58,59,123,124,125,126]
-        let applications = ["com.microsoft.VSCode", "com.apple.Safari", "com.apple.Notes", "com.apple.Terminal"]
+        var applications = ["com.microsoft.VSCode", "com.apple.Safari", "com.apple.Notes", "com.apple.Terminal"]
+#if TOCCATA_TEST_APP
+        applications += ["com.apple.finder", "com.apple.mail", "com.apple.Preview", "com.apple.TextEdit",
+                         "com.apple.Music", "com.apple.iCal", "com.apple.dt.Xcode", "com.apple.reminders"]
+#endif
         let calendar = Calendar.current
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
         for offset in -6...0 {

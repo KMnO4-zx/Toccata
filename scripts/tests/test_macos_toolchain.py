@@ -19,15 +19,16 @@ class MacOSToolchainTests(unittest.TestCase):
         xcrun.write_text(f"#!{Path(sys.executable).resolve()}\n" + '''
 import os, sys
 args = sys.argv[1:]
+active = os.environ.get("TEST_ACTIVE_SDK", "27.3")
 if args == ["--sdk", "macosx", "--show-sdk-version"]:
-    print(os.environ.get("TEST_ACTIVE_SDK", "26.5"))
-elif args == ["--sdk", "macosx26.5", "--show-sdk-path"]:
-    print("/Toolchain With Spaces/MacOSX26.5.sdk")
+    print(active)
+elif args == ["--sdk", "macosx" + active, "--show-sdk-path"]:
+    print("/Toolchain With Spaces/MacOSX" + active + ".sdk")
 elif args[:2] == ["vtool", "-show-build"]:
     name = args[2]
     if name == "unreadable": sys.exit(1)
-    for sdk in {"current": ["26.5"], "old": ["15.5"],
-                "mixed": ["26.5", "15.5"], "unknown": []}[name]:
+    for sdk in {"current": [active], "old": ["15.5"], "release": ["26.5"],
+                "mixed": ["27.3", "26.5"], "unknown": []}[name]:
         print("      sdk " + sdk)
 else:
     sys.exit(2)
@@ -43,10 +44,17 @@ else:
     def test_exports_the_exact_sdk_path(self):
         result = self.run_guard(SDKROOT="/Unrelated/MacOSX15.5.sdk")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "/Toolchain With Spaces/MacOSX26.5.sdk")
+        self.assertEqual(result.stdout, "/Toolchain With Spaces/MacOSX27.3.sdk")
+
+    def test_previous_release_sdk_is_rejected(self):
+        self.assertNotEqual(self.run_guard('verify_toccata_macos_sdk current release').returncode, 0)
+
+    def test_an_arbitrary_override_cannot_disable_the_guard(self):
+        result = self.run_guard(TOCCATA_MACOS_SDK_VERSION="15.5", TEST_ACTIVE_SDK="15.5")
+        self.assertNotEqual(result.returncode, 0)
 
     def test_wrong_active_sdk_stops_before_building(self):
-        for sdk in ["15.5", "26.4", "26.6"]:
+        for sdk in ["15.5", "26.4", "26.5", "27.2", "27.4"]:
             with self.subTest(sdk=sdk):
                 result = self.run_guard('printf "BUILD_STARTED"', TEST_ACTIVE_SDK=sdk)
                 self.assertNotEqual(result.returncode, 0)

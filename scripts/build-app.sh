@@ -7,20 +7,32 @@ source "$ROOT/scripts/version.sh"
 source "$ROOT/scripts/macos-toolchain.sh"
 PACKAGE="$ROOT/apps/toccata-studio"
 SIGN_IDENTITY="${TOCCATA_SIGN_IDENTITY:--}"
-SIGN_REQUIREMENTS='=designated => identifier "com.toccata.studio"'
 CACHE="$ROOT/.build"
+APP_NAME="Toccata"
+BUNDLE_ID="com.toccata.studio"
+SWIFT_OPTIONS=(--package-path "$PACKAGE" --sdk "$SDKROOT" --build-system "$TOCCATA_SWIFT_BUILD_SYSTEM"
+               --configuration release --disable-sandbox --cache-path "$CACHE/spm-cache")
+if [[ $# == 1 && "$1" == --test ]]; then
+    APP_NAME="Toccata Test"
+    BUNDLE_ID="com.toccata.studio.test"
+    SWIFT_OPTIONS+=(--scratch-path "$CACHE/test-app" -Xswiftc -DTOCCATA_TEST_APP)
+elif [[ $# != 0 ]]; then
+    printf 'Usage: ./scripts/build-app.sh [--test]\n' >&2
+    exit 2
+fi
+SIGN_REQUIREMENTS="=designated => identifier \"$BUNDLE_ID\""
 mkdir -p "$CACHE/clang-cache" "$CACHE/swift-cache" "$CACHE/spm-cache" "$ROOT/dist"
 export CLANG_MODULE_CACHE_PATH="$CACHE/clang-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$CACHE/swift-cache"
 "$ROOT/scripts/sync-assets.sh"
 
 cargo build --manifest-path "$ROOT/Cargo.toml" --release --locked
-swift build --package-path "$PACKAGE" --sdk "$SDKROOT" --configuration release --disable-sandbox --cache-path "$CACHE/spm-cache"
-BIN_DIR="$(swift build --package-path "$PACKAGE" --sdk "$SDKROOT" --configuration release --disable-sandbox --cache-path "$CACHE/spm-cache" --show-bin-path)"
+swift build "${SWIFT_OPTIONS[@]}"
+BIN_DIR="$(swift build "${SWIFT_OPTIONS[@]}" --show-bin-path)"
 verify_toccata_macos_sdk "$BIN_DIR/toccata-studio" "$ROOT/target/release/toccata-core"
 STAGING="$(mktemp -d "$ROOT/dist/.Toccata.XXXXXX")"
 trap 'rm -rf "$STAGING"' EXIT
-APP="$STAGING/Toccata.app"
+APP="$STAGING/$APP_NAME.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/toccata-studio" "$APP/Contents/MacOS/Toccata"
 cp "$ROOT/target/release/toccata-core" "$APP/Contents/MacOS/toccata-core"
@@ -32,9 +44,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Toccata</string>
-<key>CFBundleIdentifier</key><string>com.toccata.studio</string>
-<key>CFBundleName</key><string>Toccata</string>
-<key>CFBundleDisplayName</key><string>Toccata</string>
+<key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+<key>CFBundleName</key><string>$APP_NAME</string>
+<key>CFBundleDisplayName</key><string>$APP_NAME</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
@@ -50,8 +62,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>NSSupportsSuddenTermination</key><false/>
 </dict></plist>
 PLIST
-codesign --force --sign "$SIGN_IDENTITY" --identifier com.toccata.studio --requirements "$SIGN_REQUIREMENTS" "$APP/Contents/MacOS/toccata-core"
+codesign --force --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" --requirements "$SIGN_REQUIREMENTS" "$APP/Contents/MacOS/toccata-core"
 codesign --force --sign "$SIGN_IDENTITY" --requirements "$SIGN_REQUIREMENTS" "$APP"
-rm -rf "$ROOT/dist/Toccata.app"
-mv "$APP" "$ROOT/dist/Toccata.app"
-echo "Built: $ROOT/dist/Toccata.app"
+codesign --verify --deep --strict "$APP"
+rm -rf "$ROOT/dist/$APP_NAME.app"
+mv "$APP" "$ROOT/dist/$APP_NAME.app"
+echo "Built: $ROOT/dist/$APP_NAME.app"

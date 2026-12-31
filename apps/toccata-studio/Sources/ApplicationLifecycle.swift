@@ -36,6 +36,9 @@ final class ToccataApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !didStart else { return }
         didStart = true
+#if TOCCATA_TEST_APP
+        DemoFixtures.prepareTestData(in: taskStore)
+#endif
         PreparedAppUpdate.cleanUpSuccessfulInstallation()
         let launchedAtLogin = ApplicationLaunchContext.currentIsLoginItemLaunch
         taskMenu.configure(store: taskStore, loginItems: loginItems, appearance: appearance,
@@ -47,6 +50,7 @@ final class ToccataApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
             self?.openWorkbench(section: section)
         }
         dockIcon.applySavedPreference()
+#if !TOCCATA_TEST_APP
         refresher.start()
         // Surface new releases on the sidebar without opening About first.
         Task { await updateChecker.check() }
@@ -60,6 +64,7 @@ final class ToccataApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         ) { [weak self] _ in
             Task { @MainActor in self?.ensureCaptureIsRunning() }
         }
+#endif
         if !launchedAtLogin { openWorkbench() }
         if CommandLine.arguments.contains("--update-failed") { openAbout() }
     }
@@ -101,7 +106,7 @@ final class ToccataApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
                 .environmentObject(updateChecker)
                 .frame(minWidth: 1040, minHeight: 650)
             let window = WorkbenchWindow(contentViewController: NSHostingController(rootView: content))
-            window.title = "Toccata"
+            window.title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Toccata"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
@@ -117,7 +122,9 @@ final class ToccataApplicationDelegate: NSObject, NSApplicationDelegate, NSWindo
         workbench?.deminiaturize(nil)
         workbench?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+#if !TOCCATA_TEST_APP
         coreProcess.requestInputMonitoringPermission()
+#endif
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

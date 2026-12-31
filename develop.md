@@ -44,8 +44,24 @@ open dist/Toccata.app
 - macOS 13 或更新版本。
 - Git，用于克隆源码。
 - Rust 工具链（`cargo`、`rustc`）。
-- 提供 **macOS SDK 26.5** 的 Xcode 或 Command Line Tools（CI 固定使用 Xcode 26.5）。运行 `xcrun --sdk macosx --show-sdk-version` 确认当前选中 SDK 为 `26.5`；SDK 影响原生控件样式，本地与发布构建必须一致。应用的最低运行版本仍为 macOS 13。
+- 本地开发、交互验证和发布构建统一使用 **Xcode 27.3 / macOS SDK 27.3**。运行 `xcrun --sdk macosx --show-sdk-version` 确认输出为 `27.3`。应用的最低运行版本仍为 macOS 13。
 - Python 3，用于运行打包与构建信息脚本的测试。
+
+### 构建独立测试版
+
+`--test` 仅更新 `dist/Toccata Test.app`。验证交互改动时，运行以下两条构建命令，用同一份源码更新标准版和测试版。两个命令都不会替换 `/Applications` 下的安装版。
+
+```bash
+./scripts/build-app.sh
+./scripts/build-app.sh --test
+open "dist/Toccata Test.app"
+```
+
+标准版与安装版共用应用标识和默认数据目录。要试用 `dist/Toccata.app`，请先退出正在运行的标准版，再打开刚刚构建的应用。
+
+测试版使用正式的工作台和菜单栏界面，状态栏图标旁标有 `Test`。它使用独立的应用标识 `com.toccata.studio.test`，偏好及任务与正式版分开保存。数据目录固定为 `~/Library/Application Support/Toccata-Test/`，忽略外部的 `TOCCATA_DATA_DIR`。
+
+首次打开会写入示例任务和模拟键盘活动，重新打开会保留编辑结果。测试版不启动键盘采集服务，不请求输入监控权限。验证菜单栏交互时，可连续切换“活动”中的“键盘”和“应用”，再快速点击带 `Test` 的图标，检查展开与收起是否连贯。
 
 ### 在现有源码中重新构建
 
@@ -75,8 +91,8 @@ cargo build --release --locked
 source scripts/macos-toolchain.sh
 export TOCCATA_DATA_DIR="$HOME/Library/Application Support/Toccata-Dev"
 ./scripts/sync-assets.sh
-swift build --package-path apps/toccata-studio --sdk "$SDKROOT" -c release
-./apps/toccata-studio/.build/release/toccata-studio
+swift build --package-path apps/toccata-studio --sdk "$SDKROOT" --build-system "$TOCCATA_SWIFT_BUILD_SYSTEM" -c release
+"$(swift build --package-path apps/toccata-studio --sdk "$SDKROOT" --build-system "$TOCCATA_SWIFT_BUILD_SYSTEM" -c release --show-bin-path)/toccata-studio"
 ```
 
 SwiftPM 可执行文件没有内嵌服务，需要另行启动采集进程。只开发任务功能时，可以仅运行工作台。`TOCCATA_DATA_DIR` 隔离任务库、键盘数据及服务配置；语言、外观等 `UserDefaults` 偏好不随它迁移。已运行的进程需要重启才能切换数据目录。
@@ -302,15 +318,15 @@ cargo test --locked
 
 # Swift 测试
 ./scripts/sync-assets.sh
-swift test --package-path apps/toccata-studio --sdk "$SDKROOT"
+swift test --package-path apps/toccata-studio --sdk "$SDKROOT" --build-system "$TOCCATA_SWIFT_BUILD_SYSTEM"
 
 # 改动格式检查
 git diff --check
 ```
 
-`MarkdownWebEditorTests` 需要本机可交互桌面的 WebKit 环境。发布工作流使用 `swift test --package-path apps/toccata-studio --skip MarkdownWebEditorTests`；修改 Markdown 编辑器时仍需在本机补齐这部分验证。
+`MarkdownWebEditorTests` 需要本机可交互桌面的 WebKit 环境。发布工作流在同一条 Swift 测试命令中追加 `--skip MarkdownWebEditorTests`。修改 Markdown 编辑器时仍需在本机补齐这部分验证。
 
-`test_update_installer.py` 在隔离目录验证退出等待、替换、回退及并发替换保护，模拟签名和启动命令，不启动正式应用。真实下载与校验可选用 `UpdateDownloadSmokeTests`：先将构建好的 App 复制到 `.build/updater-smoke/Toccata.app`，只将该副本版本改为 `0.0.0` 并重新 ad-hoc 签名，再用 `TOCCATA_UPDATE_SMOKE_APP="$PWD/.build/updater-smoke/Toccata.app" swift test --package-path apps/toccata-studio --sdk "$SDKROOT" --filter UpdateDownloadSmokeTests` 运行。此测试下载并准备最新版，但不会安装或启动；平时跳过。遇到 API 限流时，可用 `TOCCATA_UPDATE_SMOKE_RELEASE_JSON` 指向先前保存的 GitHub Release JSON，仅复用发布元数据，仍真实下载安装包。
+`test_update_installer.py` 在隔离目录验证退出等待、替换、回退及并发替换保护，模拟签名和启动命令，不启动正式应用。真实下载与校验可选用 `UpdateDownloadSmokeTests`：先将构建好的 App 复制到 `.build/updater-smoke/Toccata.app`，只将该副本版本改为 `0.0.0` 并重新 ad-hoc 签名，再用 `TOCCATA_UPDATE_SMOKE_APP="$PWD/.build/updater-smoke/Toccata.app" swift test --package-path apps/toccata-studio --sdk "$SDKROOT" --build-system "$TOCCATA_SWIFT_BUILD_SYSTEM" --filter UpdateDownloadSmokeTests` 运行。此测试下载并准备最新版，但不会安装或启动；平时跳过。遇到 API 限流时，可用 `TOCCATA_UPDATE_SMOKE_RELEASE_JSON` 指向先前保存的 GitHub Release JSON，仅复用发布元数据，仍真实下载安装包。
 
 界面改动还应在实际 App 中检查相关交互、浅色与深色外观、中英文排版和减少动态效果。存储改动应覆盖已有数据库迁移；采集改动应检查权限缺失、断开重连、长按与特殊键。自动化测试无法替代实际键盘设备和窗口交互验证。
 
@@ -341,7 +357,9 @@ git diff --check
 ./scripts/package-dmg.sh --skip-build
 ```
 
-产物为 `dist/Toccata-<version>-<arch>.dmg` 及同名 `.sha256` 文件。版本取自 App 的 `CFBundleShortVersionString`，架构由工作台与内嵌服务的实际二进制判定，可为 `arm64`、`x86_64` 或 `universal`。构建与打包都通过 `scripts/macos-toolchain.sh` 要求当前 SDK 为 **26.5**，并检查两个二进制记录的实际 SDK；`--skip-build` 也会拒绝使用旧 SDK 的缓存 App。脚本还验证签名与架构一致性，使用 `hdiutil` 生成 UDZO 映像并验证 SHA-256；同版本、同架构的旧产物在新包验证成功后替换。
+产物为 `dist/Toccata-<version>-<arch>.dmg` 及同名 `.sha256` 文件。版本取自 App 的 `CFBundleShortVersionString`，架构由工作台与内嵌服务的实际二进制判定，可为 `arm64`、`x86_64` 或 `universal`。
+
+`scripts/macos-toolchain.sh` 将本地和发布构建固定在 macOS SDK **27.3**。在当前工具链上，SwiftBuild 会将最低运行版本 13.0 写入二进制的 SDK 字段，因此脚本显式使用 SwiftPM 的 `native` 构建系统。脚本会校验当前工具链以及两个二进制记录的实际 SDK，`--skip-build` 也会拒绝使用 SDK 不匹配的缓存 App。打包时还会验证签名与架构一致性，使用 `hdiutil` 生成 UDZO 映像并验证 SHA-256。同版本、同架构的旧产物在新包验证成功后替换。
 
 DMG 打开后是引导式安装窗口：背景图讲解“拖进应用程序”和首次打开被拦截时的三步放行流程，App 与“应用程序”快捷方式摆在预留位置；安装说明以隐藏文件附带。窗口坐标、图标大小与 bounds 来自 `scripts/dmg-assets/DS_Store` 模板；背景源文件为 `background.html`，改设计后跑 `render-background.sh` 重新生成（需 Chrome）。背景别名与卷绑定，因此打包时先建读写映像、由 Finder 在该卷上设置背景（会短暂打开一个 Finder 窗口，需自动化权限），再转换为 UDZO。脚本只生成文件，不安装或启动 App，也不修改登录项或系统权限。
 
@@ -355,7 +373,7 @@ DMG 打开后是引导式安装窗口：背景图讲解“拖进应用程序”�
 2. 默认 `draft` 模式运行测试、构建并验证 DMG，然后创建带安装包和 SHA-256 文件的 Release 草稿；审核后可直接在 GitHub 发布。
 3. `publish` 模式先创建草稿并上传附件，全部成功后发布正式版本并标记为 Latest。
 
-工作流使用 macOS 26 ARM runner，固定选择 **Xcode 26.5 / macOS SDK 26.5** 构建 Apple Silicon 安装包，按触发时的确切提交构建，说明来自 `docs/releases/<tag>.md`。构建任务仅有读取权限；发布任务单独使用仓库的 `GITHUB_TOKEN` 写入 Releases，应用内无需令牌。
+工作流使用 GitHub 的 [`xcode-27` ARM64 镜像](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)，固定选择 **Xcode 27.3 / macOS SDK 27.3** 构建 Apple Silicon 安装包，按触发时的确切提交构建，说明来自 `docs/releases/<tag>.md`。构建任务仅有读取权限；发布任务单独使用仓库的 `GITHUB_TOKEN` 写入 Releases，应用内无需令牌。
 
 已有同名 Release 或标签时工作流会停止，不覆盖附件或移动标签。上传失败可能留下草稿，应先检查现有状态再决定重试。正常草稿审核后直接发布，无需以相同标签重跑。工作流沿用 ad-hoc 签名，不包含 Apple 公证；本地打包不会创建标签、发布 Release 或修改仓库可见性。
 
