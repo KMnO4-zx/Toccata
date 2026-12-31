@@ -42,7 +42,7 @@ The name comes from [toccata](https://www.dictionary.com/browse/toccata), a piec
 - **Guided install**: the DMG opens with a drag-to-Applications guide and a three-step first-launch walkthrough.
 - **Review your week**: gather completed and unfinished tasks, copy them with one click, and use them as the starting point for your weekly report.
 
-![To-do management: main workspace on the left, menu bar window on the right](images/todo-management.png)
+![The workspace shows tasks and Markdown details alongside the quick capture panel in the menu bar](images/en/todo-management.png)
 
 ## Keyboard & Apps
 
@@ -63,7 +63,14 @@ Open **Time & activity → Keyboard & Apps** and choose today, yesterday, the la
 - **Share** lets you preview, copy, or save a PNG for the selected period. It shows keystrokes in 15-minute intervals for a single day or daily counts for longer periods, a keyboard heatmap, and app shares by active time and keystrokes. Once you enable and sync AI activity, the image also includes the token timeline, total tokens, request count, and each tool’s share of tokens.
 - **Local records**: key codes, timestamps, hold durations, and associated apps are recorded on your Mac. Capture takes no screenshots and records no audio.
 
-![Keyboard activity: per-key heatmap and activity timelines for the last seven days](images/keyboard-activity.png)
+![Keyboard and Apps shows a week of app usage, activity timelines and a keyboard heatmap alongside a year of activity](images/en/keyboard-activity.png)
+
+<details>
+  <summary>View a daily share image with keystrokes and AI usage in 15-minute intervals</summary>
+  <p align="center">
+    <a href="images/en/activity-share.png"><img src="images/en/activity-share.png" width="380" alt="Daily keystroke and token timelines, a keyboard heatmap, and app shares by active time and key count"></a>
+  </p>
+</details>
 
 > “Net active thinking time” is the idea behind this project. The actual duration is estimated from keyboard activity; it cannot directly measure thought or capture all the effort spent reading and thinking. Fn hold time serves as an estimate of spoken output and may also include shortcut use. See the [counting rules (Chinese)](develop.md#按键次数与活跃时间计算). The screenshots above use demo data.
 
@@ -79,6 +86,8 @@ Total tokens include uncached input, output (including reasoning), cache reads a
 
 - **Token share by model** follows the selected period and tool. Identical model names are grouped together. Click a segment or name to blur it and click again to reveal it. You can blur multiple names. Toccata remembers your choices on this Mac. This only changes the display and keeps percentages and usage visible.
 - **Token share by tool** shows the distribution for the selected period in each tool’s brand color. Click to filter the chart and model shares, then click again to show all tools. The Mac-wide key count and the tool shares stay unchanged.
+
+![AI Activity compares hourly keystrokes and tokens over seven days, with token shares by model and tool shown using sample data](images/en/ai-activity.png)
 
 Tracking is off by default. Each newly detected tool needs your approval. Session files may contain conversation text. Toccata processes them locally and stores model names, counts, timestamps, and hashes for deduplication. It saves no conversation text or credentials. Turning off a tool in **General settings** clears its statistics from Toccata and leaves the original sessions intact. [Local usage counts (Chinese)](develop.md#ai-活动) may differ from your provider’s bill.
 

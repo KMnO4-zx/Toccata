@@ -3,7 +3,21 @@ import Combine
 
 @MainActor
 final class AIActivityStore: ObservableObject {
+#if TOCCATA_DEMO
+    // The demo uses a temporary home, ignores source path overrides and never imports logs.
+    static let shared: AIActivityStore = {
+        let store = AIActivityStore(locations: AISourceLocations(home: AppPaths.supportDirectory, environment: [:]))
+        let now = Date()
+        store.summaries = DemoAIActivity.summaries(now: now)
+        store.enabled = Set(store.summaries.keys)
+        store.detected = store.enabled
+        store.hasDetected = true
+        store.lastChecked = now
+        return store
+    }()
+#else
     static let shared = AIActivityStore()
+#endif
 
     @Published private(set) var detected: Set<AIHarness> = []
     @Published private(set) var hasDetected = false
@@ -90,6 +104,7 @@ final class AIActivityStore: ObservableObject {
     }
 
     func refresh(after seconds: TimeInterval = 0) {
+#if !TOCCATA_DEMO
         guard !enabled.isEmpty, scan == nil,
               lastChecked.map({ Date().timeIntervalSince($0) >= seconds }) ?? true else { return }
         detect()
@@ -126,5 +141,6 @@ final class AIActivityStore: ObservableObject {
             importing = nil
             scan = nil
         }
+#endif
     }
 }

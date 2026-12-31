@@ -84,7 +84,9 @@ private final class DemoApplicationDelegate: NSObject, NSApplicationDelegate {
                     try await render(.generalSettings, size: NSSize(width: 1320, height: 1160), filename: "general-settings.png")
                 } else {
                     try await render(.tasks, size: NSSize(width: 1600, height: 960), filename: "todo-management.png")
-                    try await render(.activity, size: NSSize(width: 1440, height: 1580), filename: "keyboard-activity.png")
+                    try await render(.activity, size: NSSize(width: 1440, height: 1556), filename: "keyboard-activity.png")
+                    try await render(.aiActivity, size: NSSize(width: 1440, height: 1080), filename: "ai-activity.png")
+                    try await renderShare()
                 }
                 try FileManager.default.removeItem(at: directory)
                 print("Exported demo images: \(output.path)")
@@ -125,6 +127,18 @@ private final class DemoApplicationDelegate: NSObject, NSApplicationDelegate {
         self.window = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func renderShare() async throws {
+        let report = try ActivityShareSnapshot.load(range: .yesterday, summaries: AIActivityStore.shared.shareSummaries)
+        var identities: [String: ApplicationIdentityCache.Identity] = [:]
+        for segment in report.distribution.segments {
+            if case .app(let id) = segment.id {
+                identities[id] = ApplicationIdentityCache.shared.identity(for: id)
+            }
+        }
+        let image = try await ActivityShareImage.render(report: report, identities: identities)
+        try image.save(to: output.appendingPathComponent("activity-share.png"))
     }
 
     private func renderMenu(tab: MenuActivityTab, filename: String) async throws {
@@ -246,7 +260,8 @@ private struct DemoCanvas: View {
                 HStack(alignment: .center, spacing: 32) {
                     workbench(width: 1176, height: 794)
                     VStack(alignment: .leading, spacing: 14) {
-                        Label("菜单栏 · 随手记", systemImage: "menubar.rectangle")
+                        Label(L10n.language == .english ? "Menu bar · Quick capture" : "菜单栏 · 随手记",
+                              systemImage: "menubar.rectangle")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(.secondary)
                         QuickCaptureView()
@@ -260,7 +275,7 @@ private struct DemoCanvas: View {
             } else if section == .generalSettings {
                 workbench(width: 1240, height: 1010)
             } else {
-                workbench(width: 1360, height: 1414)
+                workbench(width: size.width - 80, height: size.height - 166)
             }
             Spacer(minLength: 0)
         }
@@ -368,6 +383,30 @@ enum DemoFixtures {
             return id
         }
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: now)!
+#if TOCCATA_DEMO
+        if L10n.language == .english {
+            _ = try add("Organize this week’s reading notes", done: true)
+            _ = try add("Clear the desk", done: true)
+            _ = try add("Pick up coffee beans")
+            _ = try add("Finish The Design of Everyday Things")
+            _ = try add("Plan Friday’s demo", date: tomorrow)
+            let featured = try add("Refresh my portfolio", details: """
+            ## What to focus on
+
+            Make the work easy to find and the stories easy to follow.
+
+            - Keep three projects on the home page
+            - Add a screenshot for each project
+            - Check the layout on a phone
+
+            > Write down one small win at a time.
+            """, date: now, pinned: true)
+            _ = try add("Plan the home page", parent: featured, done: true)
+            _ = try add("Add project screenshots", parent: featured)
+            _ = try add("Check the mobile layout", parent: featured)
+            return featured
+        }
+#endif
         _ = try add("整理本周阅读笔记", details: "把有用的观点留下来，写几句自己的理解。", done: true)
         _ = try add("给书桌留一点空白", details: "收好散落的线材和便签。", done: true)
         _ = try add("买一袋新的咖啡豆", details: "试试浅烘的花香调。")
@@ -418,15 +457,27 @@ enum DemoFixtures {
         let keys: [Int32] = [49,49,49,49,49,49,14,14,14,14,0,0,0,1,1,1,2,2,2,3,4,5,6,7,8,9,11,
                             12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,
                             36,36,37,38,39,40,41,42,43,44,45,46,47,48,51,51,53,55,55,55,56,58,59,123,124,125,126]
+#if TOCCATA_DEMO
+        // Frequent letters, space, delete and modifiers dominate the sample heatmap.
+        let common: [Int32] = [49,49,49,49,14,14,14,0,0,1,2,3,4,5,8,9,13,15,17,17,31,31,32,34,34,35,37,45,46,51,51,55]
+#endif
         func press(at stamp: Int64, in application: String) throws {
+#if TOCCATA_DEMO
+            let key = next(10) == 0 ? keys[next(keys.count)] : common[next(common.count)]
+#else
             let key = keys[next(keys.count)]
+#endif
             let hold = Int64(55 + next(130))
             try event(stamp, key: key, kind: 0, hold: nil, app: application)
             try event(stamp + hold, key: key, kind: 1, hold: hold, app: application)
         }
-        var applications = ["com.microsoft.VSCode", "com.apple.Safari", "com.apple.Notes", "com.apple.Terminal"]
-#if TOCCATA_TEST_APP
-        applications += ["com.apple.finder", "com.apple.mail", "com.apple.Preview", "com.apple.TextEdit",
+#if TOCCATA_DEMO
+        let applications = ["com.microsoft.VSCode", "com.microsoft.VSCode", "com.microsoft.VSCode",
+                            "com.google.Chrome", "com.google.Chrome", "com.openai.codex", "com.openai.codex",
+                            "com.apple.Safari"]
+#else
+        let applications = ["com.microsoft.VSCode", "com.apple.Safari", "com.apple.Notes", "com.apple.Terminal",
+                         "com.apple.finder", "com.apple.mail", "com.apple.Preview", "com.apple.TextEdit",
                          "com.apple.Music", "com.apple.iCal", "com.apple.dt.Xcode", "com.apple.reminders"]
 #endif
         let calendar = Calendar.current
@@ -442,10 +493,16 @@ enum DemoFixtures {
                 let length = Int64(180 + next(610)) * 1000
                 let end = min(start + length, nowMs - 60_000)
                 let application = applications[next(applications.count)]
+#if TOCCATA_DEMO
+                // Vary typing speed so time share and keystroke share tell different stories.
+                let jitter = application == "com.microsoft.VSCode" ? 950 : 2800
+#else
+                let jitter = 2100
+#endif
                 var stamp = start
                 while stamp + 200 < end {
                     try press(at: stamp, in: application)
-                    stamp += Int64(350 + next(2100))
+                    stamp += Int64(350 + next(jitter))
                     if next(32) == 0 { stamp += Int64(8 + next(25)) * 1000 }
                 }
             }
@@ -457,12 +514,16 @@ enum DemoFixtures {
                 try event(start + hold, key: 63, kind: 1, hold: hold, app: "com.apple.Notes")
             }
         }
-#if TOCCATA_TEST_APP
         // Give the calendar a mix of quiet, busy and empty days. Keep this
         // separate from the detailed recent week used by the menu and keyboard.
         let boundary = firstSample ?? calendar.date(byAdding: .day, value: -6, to: now)!
         random = 0x63616c656e646172
-        for offset in -72 ... -1 {
+#if TOCCATA_DEMO
+        let historyDays = 360
+#else
+        let historyDays = 72
+#endif
+        for offset in -historyDays ... -1 {
             let day = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: boundary))!
             let weekend = calendar.isDateInWeekend(day)
             if next(weekend ? 3 : 12) == 0 { continue }
@@ -474,7 +535,6 @@ enum DemoFixtures {
                 stamp += Int64(350 + next(2100))
             }
         }
-#endif
         guard sqlite3_exec(database, "COMMIT;", nil, nil, nil) == SQLITE_OK else {
             throw DemoError.message("Could not save demo keyboard events")
         }
