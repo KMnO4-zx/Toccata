@@ -5,8 +5,9 @@ import SwiftUI
 /// The exported heatmap stays static. This wrapper adds live, ephemeral feedback
 /// only while the workbench keyboard is actually on screen (also when not key).
 struct LiveKeyboardHeatmapView: View {
-    @EnvironmentObject private var refresher: LiveRefresher
+    let refresher: LiveRefresher
     @StateObject private var feedback = LiveKeyboardFeedback()
+    @Environment(\.workspacePageActive) private var pageActive
     @State private var isVisible = false
     let counts: [Int: Int]
     let totalCount: Int
@@ -22,12 +23,12 @@ struct LiveKeyboardHeatmapView: View {
                     .accessibilityHidden(true)
             }
             .background(KeyboardFeedbackVisibility { visible in isVisible = visible })
-            .onChange(of: isVisible) { visible in
+            .onChange(of: isVisible && pageActive) { visible in
                 if visible { feedback.connect(to: refresher.keyboardUpdates.eraseToAnyPublisher()) }
                 else { feedback.disconnect() }
             }
             .onAppear {
-                if isVisible { feedback.connect(to: refresher.keyboardUpdates.eraseToAnyPublisher()) }
+                if isVisible && pageActive { feedback.connect(to: refresher.keyboardUpdates.eraseToAnyPublisher()) }
             }
             .onDisappear {
                 isVisible = false

@@ -47,6 +47,52 @@ extension EnvironmentValues {
     }
 }
 
+/// Load each dashboard on first use. Keep its scroll position and filters for
+/// this window, and animate the page as a whole without animating its charts.
+struct WorkspaceActivityPage<Content: View>: View {
+    let isActive: Bool
+    @ViewBuilder let content: () -> Content
+    @State private var visited = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if isActive || visited {
+            content()
+                .environment(\.workspacePageActive, isActive)
+                .allowsHitTesting(isActive)
+                .accessibilityHidden(!isActive)
+                .animation(nil, value: isActive)
+                .opacity(isActive ? 1 : 0)
+                .animation(reduceMotion ? nil : WorkspaceMotion.detailChange, value: isActive)
+                .transition(.opacity)
+                .onAppear { visited = true }
+        }
+    }
+}
+
+// Forward the live event source by reference. Publishing a new batch doesn't
+// have to rebuild either page or the keyboard's transient feedback overlay.
+private struct WorkspaceDashboards: View, Equatable {
+    @EnvironmentObject private var refresher: LiveRefresher
+    let section: WorkspaceSection
+    let initialRange: ActivityRange
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.section == rhs.section && lhs.initialRange == rhs.initialRange
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            WorkspaceActivityPage(isActive: section == .activity) {
+                ActivityView(initialRange: initialRange, refresher: refresher)
+            }
+            WorkspaceActivityPage(isActive: section == .aiActivity) {
+                AIActivityView(isActive: section == .aiActivity)
+            }
+        }
+    }
+}
+
 @MainActor
 struct ContentView: View {
     @ObservedObject private var interfaceLanguage = LanguageSettings.shared
@@ -145,8 +191,6 @@ struct ContentView: View {
     }
 
     private var mainPage: some View {
-        // Keep a concrete host for full-width pages while their identities
-        // change, so NavigationSplitView can render the outgoing transition.
         ZStack(alignment: .topLeading) {
             if showsTaskWorkspace {
                 WorkspaceSplitView {
@@ -158,12 +202,13 @@ struct ContentView: View {
                         .id(section)
                         .transition(WorkspaceMotion.pageTransition)
                 }
-                .transition(WorkspaceMotion.pageTransition)
-            } else {
-                fullWidthPage
-                    .id(section)
+                .transition(.opacity)
+            } else if section == .generalSettings {
+                GeneralSettingsView(openAbout: openAbout)
                     .transition(WorkspaceMotion.pageTransition)
             }
+            WorkspaceDashboards(section: section, initialRange: initialActivityRange)
+                .equatable()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
@@ -208,16 +253,6 @@ struct ContentView: View {
                 title: L10n.tr("留一点空间给思路"),
                 message: L10n.tr("选择任务，补充详情、拆分子任务，\n或用 Markdown 整理背景与想法。")
             )
-        }
-    }
-
-    @ViewBuilder
-    private var fullWidthPage: some View {
-        switch section {
-        case .activity: ActivityView(initialRange: initialActivityRange)
-        case .aiActivity: AIActivityView()
-        case .generalSettings: GeneralSettingsView(openAbout: openAbout)
-        case .tasks, .inbox, .taskCalendar, .review: EmptyView()
         }
     }
 

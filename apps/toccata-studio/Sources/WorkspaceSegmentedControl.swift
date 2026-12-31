@@ -9,6 +9,7 @@ struct WorkspaceSegmentedControl<Selection: Hashable>: View {
     let optionTitle: (Selection) -> String
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.workspacePageActive) private var pageActive
     @Environment(\.isEnabled) private var isEnabled
     @FocusState private var isFocused: Bool
     @State private var hoveredOption: Selection?
@@ -49,7 +50,7 @@ struct WorkspaceSegmentedControl<Selection: Hashable>: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { inside in
-                    hoveredOption = inside ? option : (hoveredOption == option ? nil : hoveredOption)
+                    hoveredOption = pageActive && inside ? option : (hoveredOption == option ? nil : hoveredOption)
                 }
                 .accessibilityAddTraits(selection == option ? [.isSelected] : [])
                 .anchorPreference(key: SegmentBoundsKey<Selection>.self, value: .bounds) { [option: $0] }
@@ -80,11 +81,17 @@ struct WorkspaceSegmentedControl<Selection: Hashable>: View {
         .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
         .fixedSize(horizontal: true, vertical: false)
         .opacity(isEnabled ? 1 : 0.5)
-        .focusable(isEnabled)
+        .focusable(pageActive && isEnabled)
         .focused($isFocused)
+        .onValueChange(of: pageActive) {
+            if !pageActive {
+                isFocused = false
+                hoveredOption = nil
+            }
+        }
         .modifier(WorkspaceSelectionFocusAppearance())
         .onMoveCommand { direction in
-            guard isEnabled, let index = options.firstIndex(of: selection) else { return }
+            guard pageActive, isEnabled, let index = options.firstIndex(of: selection) else { return }
             let next: Int
             switch direction {
             case .left: next = max(0, index - 1)

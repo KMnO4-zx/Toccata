@@ -32,7 +32,7 @@ struct ActivityDashboardSelection: Equatable {
 @MainActor
 struct ActivityView: View {
     @ObservedObject private var interfaceLanguage = LanguageSettings.shared
-    @EnvironmentObject private var refresher: LiveRefresher
+    let refresher: LiveRefresher
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Environment(\.workspacePageActive) private var isActive
@@ -53,7 +53,8 @@ struct ActivityView: View {
     @State private var showsShare = false
     @State private var shareReferenceDate = Date()
 
-    init(initialRange: ActivityRange = .today) {
+    init(initialRange: ActivityRange = .today, refresher: LiveRefresher) {
+        self.refresher = refresher
         let initial = ActivityDashboardSelection(range: initialRange)
         _selection = State(initialValue: initial)
         _displayed = State(initialValue: initial)
@@ -245,7 +246,7 @@ struct ActivityView: View {
     private var keyboardSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             KeyboardActivityHeader(title: L10n.tr("键盘热力图"), totalCount: snapshot.keyCount, counts: snapshot.keyCounts)
-            LiveKeyboardHeatmapView(counts: snapshot.keyCounts, totalCount: snapshot.keyCount,
+            LiveKeyboardHeatmapView(refresher: refresher, counts: snapshot.keyCounts, totalCount: snapshot.keyCount,
                                     fnMs: snapshot.fnMs, periodDescription: keyboardPeriodDescription)
                 .frame(maxWidth: 700)
                 .frame(maxWidth: .infinity, alignment: .center)

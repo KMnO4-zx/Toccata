@@ -48,6 +48,7 @@ struct SettingsPopoverPicker<Option: Hashable>: View {
     @Binding var selection: Option
     let optionTitle: (Option) -> String
     let popoverWidth: CGFloat
+    @Environment(\.workspacePageActive) private var pageActive
     @State private var isPresented = false
 
     var body: some View {
@@ -67,6 +68,7 @@ struct SettingsPopoverPicker<Option: Hashable>: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
+        .onValueChange(of: pageActive) { if !pageActive { isPresented = false } }
         .popover(isPresented: $isPresented, arrowEdge: .top) {
             SettingsPopoverOptions(title: title, options: options, selection: selection,
                                    optionTitle: optionTitle) { option in

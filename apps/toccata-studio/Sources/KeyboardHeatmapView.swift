@@ -12,6 +12,7 @@ struct KeyboardHeatmapView: View {
     private let labelScale: CGFloat
     private let pressedKeys: Set<Int>
     private let compactTooltip: Bool
+    @Environment(\.workspacePageActive) private var pageActive
     @State private var hoveredKeyID: String?
 
     init(layout: KeyboardLayout = .magicKeyboard, counts: [Int: Int] = [:], totalCount: Int, fnMs: Int64 = 0,
@@ -41,33 +42,15 @@ struct KeyboardHeatmapView: View {
         }
     }
 
-    private var maxCount: Int {
-        counts.values.max() ?? 0
-    }
-
     private var keyboard: some View {
         GeometryReader { proxy in
             let scaled = layout.scaled(toWidth: proxy.size.width)
             ZStack(alignment: .topLeading) {
-                ForEach(scaled.keys) { item in
-                    let count = max(0, counts[item.key.code ?? Int.min] ?? 0)
-                    let intensity = KeyboardHeatmap.intensity(
-                        count: count,
-                        maxCount: maxCount
-                    )
-                    KeyboardKeyCap(
-                        label: item.key.displayLabel,
-                        name: item.key.readableLabel,
-                        activity: activity(for: item.key).accessibilityDescription,
-                        intensity: intensity,
-                        size: item.frame.size,
-                        labelScale: labelScale,
-                        hovering: hoveredKeyID == item.id,
-                        pressed: item.key.code.map { pressedKeys.contains($0) } ?? false
-                    )
-                    .frame(width: item.frame.width, height: item.frame.height)
-                    .position(x: item.frame.midX, y: item.frame.midY)
-                }
+                KeyboardCaps(keys: scaled.keys, counts: counts, totalCount: totalCount, fnMs: fnMs,
+                             periodDescription: periodDescription, labelScale: labelScale,
+                             pressedKeys: pressedKeys, hoveredKeyID: hoveredKeyID,
+                             language: interfaceLanguage.language)
+                    .equatable()
 
                 if let item = scaled.keys.first(where: { $0.id == hoveredKeyID }) {
                     let width = min(compactTooltip ? 190 : 260, scaled.size.width)
@@ -95,6 +78,7 @@ struct KeyboardHeatmapView: View {
             .frame(width: scaled.size.width, height: scaled.size.height, alignment: .topLeading)
             .contentShape(Rectangle())
             .onContinuousHover { phase in
+                guard pageActive else { return }
                 switch phase {
                 case .active(let location):
                     hoveredKeyID = scaled.keys.first { $0.frame.contains(location) }?.id
@@ -107,12 +91,50 @@ struct KeyboardHeatmapView: View {
         .aspectRatio(layout.aspectRatio, contentMode: .fit)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(L10n.tr("\(periodDescription)逐键键盘热度")))
+        .onValueChange(of: pageActive) { if !pageActive { hoveredKeyID = nil } }
         .onDisappear { hoveredKeyID = nil }
     }
 
     private func activity(for key: KeyboardLayout.Key) -> KeyboardKeyActivity {
         KeyboardKeyActivity(count: counts[key.code ?? Int.min] ?? 0, totalCount: totalCount,
                             periodDescription: periodDescription, fnMs: key.code == 63 ? fnMs : nil)
+    }
+}
+
+// Page focus and visibility can change without changing a single key.
+private struct KeyboardCaps: View, Equatable {
+    let keys: [KeyboardLayout.PositionedKey]
+    let counts: [Int: Int]
+    let totalCount: Int
+    let fnMs: Int64
+    let periodDescription: String
+    let labelScale: CGFloat
+    let pressedKeys: Set<Int>
+    let hoveredKeyID: String?
+    let language: AppLanguage
+
+    var body: some View {
+        let peak = counts.values.max() ?? 0
+        ZStack(alignment: .topLeading) {
+            ForEach(keys) { item in
+                let key = item.key
+                let count = max(0, counts[key.code ?? Int.min] ?? 0)
+                let activity = KeyboardKeyActivity(count: count, totalCount: totalCount,
+                                                   periodDescription: periodDescription, fnMs: key.code == 63 ? fnMs : nil)
+                KeyboardKeyCap(
+                    label: key.displayLabel,
+                    name: key.readableLabel,
+                    activity: activity,
+                    intensity: KeyboardHeatmap.intensity(count: count, maxCount: peak),
+                    size: item.frame.size,
+                    labelScale: labelScale,
+                    hovering: hoveredKeyID == item.id,
+                    pressed: key.code.map(pressedKeys.contains) ?? false
+                )
+                .frame(width: item.frame.width, height: item.frame.height)
+                .position(x: item.frame.midX, y: item.frame.midY)
+            }
+        }
     }
 }
 
@@ -174,7 +196,7 @@ private struct KeyboardKeyCap: View {
 
     let label: String
     let name: String
-    let activity: String
+    let activity: KeyboardKeyActivity
     let intensity: Double
     let size: CGSize
     let labelScale: CGFloat
@@ -187,6 +209,51 @@ private struct KeyboardKeyCap: View {
 
     private var fontSize: CGFloat {
         max(7, min(16 * labelScale, size.height * 0.28 * labelScale))
+    }
+
+    private var labelColor: Color {
+        if colorScheme == .dark { return Color(white: 0.96) }
+        return KeyboardHeatmap.usesWhiteText(intensity: intensity) ? .white : Color(white: 0.17)
+    }
+
+    var body: some View {
+        KeySurface(colorScheme: colorScheme, cornerRadius: cornerRadius, intensity: intensity,
+                   hover: hovering ? 1 : 0, press: pressed ? 1 : 0)
+            .shadow(color: Color.black.opacity(pressed ? 0.04 : (colorScheme == .dark ? 0.30 : 0.14)), radius: 1.2, x: 0, y: 1)
+            .overlay {
+                Text(label)
+                    .font(.system(size: fontSize, weight: .medium, design: .rounded))
+                    .foregroundColor(labelColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+                    .padding(2)
+            }
+            .scaleEffect(pressed && !reduceMotion ? 0.95 : 1)
+            .offset(y: pressed && !reduceMotion ? 1.5 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: pressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+            .accessibilityRepresentation {
+                Text(name).accessibilityValue(Text(activity.accessibilityDescription))
+            }
+    }
+}
+
+// Draw each key's bevel and press highlight in one pass. SwiftUI still owns its
+// label, position and animations, so a live press only redraws the affected key.
+private struct KeySurface: View, Animatable {
+    let colorScheme: ColorScheme
+    let cornerRadius: CGFloat
+    var intensity: Double
+    var hover: Double
+    var press: Double
+
+    var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> {
+        get { AnimatablePair(intensity, AnimatablePair(hover, press)) }
+        set {
+            intensity = newValue.first
+            hover = newValue.second.first
+            press = newValue.second.second
+        }
     }
 
     private var highlights: [Color] {
@@ -203,64 +270,26 @@ private struct KeyboardKeyCap: View {
             : [.white.opacity(0.95), Color(white: 0.70), .white.opacity(0.82)]
     }
 
-    private var labelColor: Color {
-        if colorScheme == .dark { return Color(white: 0.96) }
-        return KeyboardHeatmap.usesWhiteText(intensity: intensity) ? .white : Color(white: 0.17)
-    }
-
     var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(KeyboardHeatmap.color(intensity: intensity, scheme: colorScheme))
-            .shadow(color: Color.black.opacity(pressed ? 0.04 : (colorScheme == .dark ? 0.30 : 0.14)), radius: 1.2, x: 0, y: 1)
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: highlights,
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+        Canvas { context, size in
+            // Keep the outer half of the border inside the drawing bounds.
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            let face = shape.path(in: rect)
+            let inset = shape.inset(by: 1).path(in: rect)
+            let start = rect.origin
+            let end = CGPoint(x: rect.maxX, y: rect.maxY)
+            context.fill(face, with: .color(KeyboardHeatmap.color(intensity: intensity, scheme: colorScheme)))
+            context.fill(face, with: .linearGradient(Gradient(colors: highlights), startPoint: start, endPoint: end))
+            context.stroke(face, with: .linearGradient(Gradient(colors: edges), startPoint: start, endPoint: end),
+                           lineWidth: 0.8 + hover * 0.4)
+            context.stroke(inset, with: .color(.white.opacity(colorScheme == .dark ? 0.06 : 0.42)), lineWidth: 0.5)
+            if press > 0 {
+                context.fill(face, with: .color(.accentColor.opacity(0.22 * press)))
+                context.stroke(inset, with: .color(.accentColor.opacity(0.95 * press)), lineWidth: 2)
             }
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: edges,
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: hovering ? 1.2 : 0.8
-                    )
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: max(0, cornerRadius - 1), style: .continuous)
-                    .stroke(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.42), lineWidth: 0.5)
-                    .padding(1)
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(Color.accentColor.opacity(pressed ? 0.22 : 0))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .strokeBorder(Color.accentColor.opacity(pressed ? 0.95 : 0), lineWidth: 2)
-                    }
-            }
-            .overlay {
-                Text(label)
-                    .font(.system(size: fontSize, weight: .medium, design: .rounded))
-                    .foregroundColor(labelColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
-                    .padding(2)
-            }
-            .scaleEffect(pressed && !reduceMotion ? 0.95 : 1)
-            .offset(y: pressed && !reduceMotion ? 1.5 : 0)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: pressed)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(name))
-            .accessibilityValue(Text(activity))
+        }
+        .padding(-1)
     }
 }
 
