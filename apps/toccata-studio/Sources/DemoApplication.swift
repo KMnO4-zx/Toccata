@@ -329,9 +329,18 @@ enum DemoFixtures {
 #if TOCCATA_TEST_APP
     static func prepareTestData(in store: TaskStore) {
         let url = AppPaths.supportDirectory.appendingPathComponent("toccata.db")
-        guard !FileManager.default.fileExists(atPath: url.path) else { return }
         do {
             let now = Date()
+            if FileManager.default.fileExists(atPath: url.path) {
+                // Earlier test builds seeded just seven days. Only prepend to
+                // that short sample, never replace its events or reseed tasks.
+                let db = try Database(url: url)
+                guard let first = try db.query("SELECT MIN(ts_ms) FROM key_events", row: { columnInt64($0, 0) }).first,
+                      let last = try db.query("SELECT MAX(ts_ms) FROM key_events", row: { columnInt64($0, 0) }).first,
+                      first > 0, last - first < 7 * 86_400_000 else { return }
+                try keyboard(at: url, now: now, extendingBefore: Date(timeIntervalSince1970: Double(first) / 1000))
+                return
+            }
             if store.tasks.isEmpty {
                 // Keep the initial sample completions silent.
                 _ = try tasks(in: TaskStore(completionFeedback: {}), now: now)
@@ -371,13 +380,13 @@ enum DemoFixtures {
         return featured
     }
 
-    static func keyboard(at url: URL, now: Date) throws {
+    static func keyboard(at url: URL, now: Date, extendingBefore firstSample: Date? = nil) throws {
         var database: OpaquePointer?
         guard sqlite3_open(url.path, &database) == SQLITE_OK, let database else {
             throw DemoError.message("Could not create the demo keyboard database")
         }
         defer { sqlite3_close(database) }
-        let schema = """
+        let schema = firstSample != nil ? "BEGIN;" : """
         CREATE TABLE key_events(ts_ms INTEGER NOT NULL,keycode INTEGER NOT NULL,kind INTEGER NOT NULL,hold_ms INTEGER,app TEXT);
         CREATE INDEX idx_key_events_ts ON key_events(ts_ms);
         CREATE TABLE app_sessions(app TEXT NOT NULL,start_ms INTEGER NOT NULL,end_ms INTEGER NOT NULL,key_count INTEGER NOT NULL);
@@ -409,6 +418,12 @@ enum DemoFixtures {
         let keys: [Int32] = [49,49,49,49,49,49,14,14,14,14,0,0,0,1,1,1,2,2,2,3,4,5,6,7,8,9,11,
                             12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,
                             36,36,37,38,39,40,41,42,43,44,45,46,47,48,51,51,53,55,55,55,56,58,59,123,124,125,126]
+        func press(at stamp: Int64, in application: String) throws {
+            let key = keys[next(keys.count)]
+            let hold = Int64(55 + next(130))
+            try event(stamp, key: key, kind: 0, hold: nil, app: application)
+            try event(stamp + hold, key: key, kind: 1, hold: hold, app: application)
+        }
         var applications = ["com.microsoft.VSCode", "com.apple.Safari", "com.apple.Notes", "com.apple.Terminal"]
 #if TOCCATA_TEST_APP
         applications += ["com.apple.finder", "com.apple.mail", "com.apple.Preview", "com.apple.TextEdit",
@@ -416,7 +431,7 @@ enum DemoFixtures {
 #endif
         let calendar = Calendar.current
         let nowMs = Int64(now.timeIntervalSince1970 * 1000)
-        for offset in -6...0 {
+        for offset in -6...0 where firstSample == nil {
             let day = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: now))!
             let midnight = Int64(day.timeIntervalSince1970 * 1000)
             let weekend = calendar.isDateInWeekend(day)
@@ -429,10 +444,7 @@ enum DemoFixtures {
                 let application = applications[next(applications.count)]
                 var stamp = start
                 while stamp + 200 < end {
-                    let key = keys[next(keys.count)]
-                    let hold = Int64(55 + next(130))
-                    try event(stamp, key: key, kind: 0, hold: nil, app: application)
-                    try event(stamp + hold, key: key, kind: 1, hold: hold, app: application)
+                    try press(at: stamp, in: application)
                     stamp += Int64(350 + next(2100))
                     if next(32) == 0 { stamp += Int64(8 + next(25)) * 1000 }
                 }
@@ -445,6 +457,24 @@ enum DemoFixtures {
                 try event(start + hold, key: 63, kind: 1, hold: hold, app: "com.apple.Notes")
             }
         }
+#if TOCCATA_TEST_APP
+        // Give the calendar a mix of quiet, busy and empty days. Keep this
+        // separate from the detailed recent week used by the menu and keyboard.
+        let boundary = firstSample ?? calendar.date(byAdding: .day, value: -6, to: now)!
+        random = 0x63616c656e646172
+        for offset in -72 ... -1 {
+            let day = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: boundary))!
+            let weekend = calendar.isDateInWeekend(day)
+            if next(weekend ? 3 : 12) == 0 { continue }
+            let count = weekend ? 25 + next(180) : 90 + next(510)
+            let application = applications[next(applications.count)]
+            var stamp = Int64(day.timeIntervalSince1970 * 1000) + Int64(9 * 3600 + next(8 * 3600)) * 1000
+            for _ in 0..<count {
+                try press(at: stamp, in: application)
+                stamp += Int64(350 + next(2100))
+            }
+        }
+#endif
         guard sqlite3_exec(database, "COMMIT;", nil, nil, nil) == SQLITE_OK else {
             throw DemoError.message("Could not save demo keyboard events")
         }

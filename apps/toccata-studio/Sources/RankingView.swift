@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 @MainActor
@@ -51,45 +52,9 @@ struct RankingView: View {
     }
 
     private var calendarSection: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                showsCalendar.toggle()
-            } label: {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(L10n.tr("活跃日历")).font(.headline)
-                        Text(L10n.tr("最近 26 周 · 颜色越深，按键次数越多"))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(showsCalendar ? 0 : -90))
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(showsCalendar ? L10n.tr("收起活跃日历") : L10n.tr("展开活跃日历"))
-            .accessibilityValue(showsCalendar ? L10n.tr("已展开") : L10n.tr("已收起"))
-
-            // Retain the loaded calendar while collapsed, so reopening does not
-            // recreate it with empty counts before the database query finishes.
-            CalendarHeatmapView(embedded: true)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(height: showsCalendar ? nil : 0, alignment: .top)
-                .opacity(showsCalendar ? 1 : 0)
-                // The outline around today extends two points past its cell.
-                .padding(.horizontal, 2)
-                .clipped()
-                .padding(.horizontal, -2)
-                .padding(.top, showsCalendar ? 18 : 0)
-                .allowsHitTesting(showsCalendar)
-                .accessibilityHidden(!showsCalendar)
-        }
-        .padding(22)
-        .background(sectionBackground)
+        CalendarHeatmapView(isExpanded: $showsCalendar)
+            .padding(22)
+            .background(sectionBackground)
     }
 
     private var appSection: some View {
