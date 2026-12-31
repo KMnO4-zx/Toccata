@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -7,7 +8,6 @@ struct MenuActivityOverview: View {
     @EnvironmentObject private var presentation: MenuTaskPresentation
     @EnvironmentObject private var refresher: LiveRefresher
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var tabSelection
     @State private var period: MenuActivityPeriod = .today
     private var tab: MenuActivityTab { presentation.activityTab }
     @State private var showsPeriodPicker = false
@@ -23,37 +23,28 @@ struct MenuActivityOverview: View {
         let visible: Bool
     }
 
-    private struct ContentKey: Hashable {
-        let tab: MenuActivityTab
-        let period: MenuActivityPeriod
-    }
-
-    private var contentKey: ContentKey {
-        ContentKey(tab: tab, period: snapshot?.period ?? period)
-    }
-
     var body: some View {
         let _ = language.language
         VStack(spacing: 0) {
             header.fixedSize(horizontal: false, vertical: true)
             ZStack(alignment: .top) {
-                Group {
-                    if tab == .apps {
-                        ScrollView { pageContent }
-                            .scrollIndicators(.never)
-                    } else {
-                        pageContent
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                if let errorMessage {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(errorMessage).font(.system(size: 12)).foregroundStyle(.secondary)
+                        Button(L10n.tr("重试")) { refreshTick += 1 }
                     }
+                    .padding(16)
+                } else if let snapshot {
+                    MenuActivityPages(data: snapshot, tab: tab, opening: presentation.openGeneration)
+                        .id(snapshot.date)
+                        .transition(reduceMotion ? .identity : WorkspaceMotion.menuTransition)
+                } else {
+                    ProgressView().controlSize(.small).padding(.top, 58)
                 }
-                // Only the app list scrolls; switching page/day resets its position.
-                .id(contentKey)
-                .transition(reduceMotion ? .identity : WorkspaceMotion.menuTransition)
             }
-            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
             .clipped()
-            .animation(reduceMotion ? nil : WorkspaceMotion.pageChange, value: contentKey)
+            .animation(reduceMotion ? nil : WorkspaceMotion.pageChange, value: displayedDate)
         }
         .foregroundStyle(TaskMenuStyle.primary)
         .task(id: QueryKey(period: period, opening: presentation.openGeneration,
@@ -64,26 +55,6 @@ struct MenuActivityOverview: View {
         .onReceive(clock) { _ in
             if presentation.isMenuVisible { refreshTick += 1 }
         }
-    }
-
-    private var pageContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if let errorMessage {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(errorMessage).font(.system(size: 12)).foregroundStyle(.secondary)
-                    Button(L10n.tr("重试")) { refreshTick += 1 }
-                }
-            } else if let snapshot {
-                if tab == .keyboard { keyboard(snapshot) }
-                else { applications(snapshot) }
-            } else {
-                ProgressView().controlSize(.small)
-                    .frame(maxWidth: .infinity).padding(.top, 40)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 18)
-        .padding(.bottom, 16)
     }
 
     private var header: some View {
@@ -130,23 +101,28 @@ struct MenuActivityOverview: View {
             .animation(reduceMotion ? nil : WorkspaceMotion.pageChange, value: displayedDate)
             HStack(spacing: 0) {
                 ForEach(MenuActivityTab.allCases, id: \.self) { item in
-                    Button { presentation.activityTab = item } label: {
+                    Button {
+                        if tab != item { presentation.activityTab = item }
+                    } label: {
                         Text(item.title).font(.system(size: 12, weight: .medium))
                             .foregroundStyle(tab == item ? .white : TaskMenuStyle.secondary)
                             .frame(maxWidth: .infinity).frame(height: 28)
-                            .background {
-                                if tab == item {
-                                    RoundedRectangle(cornerRadius: 7)
-                                        .fill(TaskMenuStyle.accent)
-                                        .matchedGeometryEffect(id: "activity-tab", in: tabSelection)
-                                }
-                            }
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(item == .keyboard ? "menu-activity-keyboard" : "menu-activity-apps")
                     .accessibilityAddTraits(tab == item ? [.isSelected] : [])
                 }
+            }
+            .background {
+                GeometryReader { geometry in
+                    let width = geometry.size.width / 2
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(TaskMenuStyle.accent)
+                        .frame(width: width)
+                        .offset(x: tab == .keyboard ? 0 : width)
+                }
+                .allowsHitTesting(false)
             }
             .padding(2)
             .background(TaskMenuStyle.input, in: RoundedRectangle(cornerRadius: 8))
@@ -158,6 +134,85 @@ struct MenuActivityOverview: View {
     private var displayedDate: Date {
         if let snapshot { return snapshot.date }
         return period.range.interval(now: Date(), calendar: .current).start
+    }
+
+    private func reload() async {
+        let period = period
+        let events = refresher.liveEvents
+        let connected = refresher.isConnected
+        let now = Date()
+        let result = await Task.detached(priority: .utility) {
+            Result { try MenuActivitySnapshot.load(period: period, now: now,
+                                                   liveEvents: events, liveConnected: connected) }
+        }.value
+        guard !Task.isCancelled else { return }
+        switch result {
+        // Keep the previous day's date and data together while loading.
+        case .success(let value): snapshot = value; errorMessage = nil
+        case .failure:
+            snapshot = nil
+            errorMessage = L10n.tr("暂时无法读取活动记录，请稍后重试。")
+        }
+    }
+}
+
+/// Keep the heatmap, timeline and lazy list mounted for the displayed day.
+/// A tab change only crossfades them, even when reversed mid-animation.
+@MainActor
+struct MenuActivityPages: View {
+    let data: MenuActivitySnapshot
+    let tab: MenuActivityTab
+    let opening: UUID
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ForEach(MenuActivityTab.allCases, id: \.self) { item in
+                Group {
+                    if item == .apps {
+                        ScrollViewReader { scroll in
+                            ScrollView {
+                                MenuActivityPage(tab: .apps, data: data).id(MenuActivityTab.apps)
+                            }
+                            .scrollIndicators(.never)
+                            .onValueChange(of: tab) {
+                                if tab == .apps { scroll.scrollTo(MenuActivityTab.apps, anchor: .top) }
+                            }
+                        }
+                    } else {
+                        MenuActivityPage(tab: .keyboard, data: data)
+                            .id(opening)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    }
+                }
+                // Apply the fade and hit testing to each page as a unit.
+                .compositingGroup()
+                .opacity(tab == item ? 1 : 0)
+                .animation(reduceMotion ? nil : WorkspaceMotion.menuChange, value: tab)
+                .allowsHitTesting(tab == item)
+                .accessibilityHidden(tab != item)
+            }
+        }
+    }
+}
+
+/// Page contents depend on their snapshot, not on the current selection.
+@MainActor
+private struct MenuActivityPage: View {
+    let tab: MenuActivityTab
+    let data: MenuActivitySnapshot
+    @ObservedObject private var language = LanguageSettings.shared
+
+    var body: some View {
+        let _ = language.language
+        VStack(alignment: .leading, spacing: 16) {
+            if tab == .keyboard { keyboard(data) }
+            else { applications(data) }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 18)
+        .padding(.bottom, 16)
     }
 
     private func keyboard(_ data: MenuActivitySnapshot) -> some View {
@@ -175,7 +230,6 @@ struct MenuActivityOverview: View {
                                     fnMs: data.activity.fnMs,
                                     periodDescription: data.period.title, labelScale: 0.75,
                                     compactTooltip: true)
-                    .id(presentation.openGeneration)
                 Text(data.activity.keyCount == 0 && data.activity.activeMs == 0
                      ? L10n.tr("这一天还没有键盘活动记录。") : L10n.tr("颜色越深，按键越多"))
                     .font(.system(size: 9)).foregroundStyle(TaskMenuStyle.secondary)
@@ -184,7 +238,6 @@ struct MenuActivityOverview: View {
             VStack(alignment: .leading, spacing: 8) {
                 sectionTitle(L10n.tr("活跃时段"))
                 MenuActivityTimeline(buckets: data.activity.days.first?.buckets ?? [])
-                    .id(presentation.openGeneration)
                 Text(L10n.tr("每格 15 分钟，颜色越深表示活跃时间越长"))
                     .font(.system(size: 9)).foregroundStyle(TaskMenuStyle.secondary)
             }
@@ -255,25 +308,5 @@ struct MenuActivityOverview: View {
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title).font(.system(size: 13, weight: .semibold))
-    }
-
-    private func reload() async {
-        let period = period
-        let events = refresher.liveEvents
-        let connected = refresher.isConnected
-        let now = Date()
-        let result = await Task.detached(priority: .utility) {
-            Result { try MenuActivitySnapshot.load(period: period, now: now,
-                                                   liveEvents: events, liveConnected: connected) }
-        }.value
-        guard !Task.isCancelled else { return }
-        switch result {
-        // Keep the previous day's date and data together while loading; the
-        // new snapshot changes contentKey once, without flashing a spinner.
-        case .success(let value): snapshot = value; errorMessage = nil
-        case .failure:
-            snapshot = nil
-            errorMessage = L10n.tr("暂时无法读取活动记录，请稍后重试。")
-        }
     }
 }

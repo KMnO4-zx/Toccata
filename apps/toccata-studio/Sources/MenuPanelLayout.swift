@@ -3,6 +3,13 @@ import Foundation
 /// Screen coordinates use AppKit's bottom-left origin; row coordinates use the
 /// SwiftUI list's top-left origin. Opening an editor never changes the list frame.
 enum MenuPanelLayout {
+    /// Use the whole status-item window, including the button's vertical
+    /// insets and the very top edge of the screen.
+    static func containsStatusItem(_ point: CGPoint, windowFrame: CGRect) -> Bool {
+        point.x >= windowFrame.minX && point.x < windowFrame.maxX
+            && point.y >= windowFrame.minY && point.y <= windowFrame.maxY
+    }
+
     static func listSize(in screen: CGRect) -> CGSize {
         CGSize(width: min(312, screen.width - 32), height: max(300, min(554, screen.height - 24)))
     }

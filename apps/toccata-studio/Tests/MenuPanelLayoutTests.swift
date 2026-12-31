@@ -3,6 +3,21 @@ import XCTest
 @testable import toccata_studio
 
 final class MenuPanelLayoutTests: XCTestCase {
+    func testStatusItemOwnsIconCountAndScreenEdgeButNotAdjacentClicks() {
+        let frame = CGRect(x: -300, y: 1050, width: 60, height: 30)
+        func hits(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            MenuPanelLayout.containsStatusItem(CGPoint(x: x, y: y), windowFrame: frame)
+        }
+        XCTAssertTrue(hits(-290, 1060))
+        XCTAssertTrue(hits(-241, 1060))
+        XCTAssertTrue(hits(-270, frame.minY))
+        XCTAssertTrue(hits(-270, frame.maxY))
+        XCTAssertFalse(hits(-301, 1060))
+        XCTAssertFalse(hits(-240, 1060))
+        XCTAssertFalse(hits(-270, frame.minY - 1))
+        XCTAssertFalse(hits(-270, frame.maxY + 1))
+    }
+
     func testEditorAppearsLeftOfListAlignedWithSelectedRow() {
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 875)
         let list = CGRect(x: 1030, y: 200, width: 380, height: 660)

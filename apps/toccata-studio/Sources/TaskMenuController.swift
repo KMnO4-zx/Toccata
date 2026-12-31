@@ -22,7 +22,7 @@ final class TaskMenuController: NSObject, ObservableObject {
     private var observers: [NSObjectProtocol] = []
     private var storeSubscription: AnyCancellable?
     private var languageSubscription: AnyCancellable?
-    private var isDismissing = false
+    private var listTargetFrame: CGRect = .zero
     private var isEditorRevealing = false
     private var editorRevealGeneration = UUID()
 
@@ -48,7 +48,8 @@ final class TaskMenuController: NSObject, ObservableObject {
             button.toolTip = L10n.tr("Toccata 任务 · 右键打开设置")
             button.target = self
             button.action = #selector(toggleMenu)
-            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            // Toggle once on press, before a menu-bar click can move focus.
+            button.sendAction(on: [.leftMouseDown, .rightMouseUp])
             button.setAccessibilityLabel(L10n.tr("Toccata 任务"))
         }
         statusItem = item
@@ -61,7 +62,10 @@ final class TaskMenuController: NSObject, ObservableObject {
             }
         presentation.onShowEditor = { [weak self] _, focus in self?.showEditor(focus: focus) }
         presentation.onDismissEditor = { [weak self] in self?.hideEditor() }
-        presentation.onFocusList = { [weak self] in self?.listPanel?.makeKeyAndOrderFront(nil) }
+        presentation.onFocusList = { [weak self] in
+            guard let self, self.presentation.isMenuVisible else { return }
+            self.listPanel?.makeKeyAndOrderFront(nil)
+        }
         presentation.onOpenWorkbench = { [weak self] section in
             self?.dismiss()
             self?.openWorkbenchAction?(section)
@@ -80,7 +84,7 @@ final class TaskMenuController: NSObject, ObservableObject {
         observers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dismiss() }
+            MainActor.assumeIsolated { self?.dismissOnAppSwitch() }
         })
         observers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -89,8 +93,8 @@ final class TaskMenuController: NSObject, ObservableObject {
         })
         clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             MainActor.assumeIsolated {
-                guard let self, self.listPanel?.isVisible == true else { return }
-                if event.window === self.statusItem?.button?.window { return }
+                guard let self, self.presentation.isMenuVisible else { return }
+                if self.isStatusItemClick(event) { return }
                 if self.belongsToMenu(event.window) { return }
                 // A context menu has its own NSWindow. Let AppKit finish that
                 // interaction instead of dismissing its task panel underneath it.
@@ -104,8 +108,27 @@ final class TaskMenuController: NSObject, ObservableObject {
         ) { [weak self] notification in
             guard let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   application.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
-            MainActor.assumeIsolated { self?.dismiss() }
+            MainActor.assumeIsolated { self?.dismissOnAppSwitch() }
         })
+    }
+
+    // macOS can also deliver a status-item press to the outside-click monitor
+    // without the button's NSWindow. The button alone owns that gesture.
+    private func isStatusItemClick(_ event: NSEvent) -> Bool {
+        if let window = event.window, window === statusItem?.button?.window { return true }
+        return isOverStatusItem(event.cgEvent?.unflippedLocation ?? NSEvent.mouseLocation)
+    }
+
+    private func isOverStatusItem(_ point: CGPoint) -> Bool {
+        guard let window = statusItem?.button?.window else { return false }
+        return MenuPanelLayout.containsStatusItem(point, windowFrame: window.frame)
+    }
+
+    private func dismissOnAppSwitch() {
+        // Switching apps with the keyboard should still close the panel when
+        // the pointer happens to be resting on the icon.
+        if NSEvent.pressedMouseButtons != 0 && isOverStatusItem(NSEvent.mouseLocation) { return }
+        dismiss()
     }
 
     @objc func toggleMenu() {
@@ -113,7 +136,8 @@ final class TaskMenuController: NSObject, ObservableObject {
             showSettingsMenu(with: event)
             return
         }
-        if listPanel?.isVisible == true { dismiss() } else { showMenu() }
+        // A fading panel is still ordered on screen, but can already reopen.
+        if presentation.isMenuVisible { dismiss() } else { showMenu() }
     }
 
     func showMenu() {
@@ -122,6 +146,7 @@ final class TaskMenuController: NSObject, ObservableObject {
         let anchor = statusWindow.convertToScreen(button.convert(button.bounds, to: nil))
         let screen = statusWindow.screen ?? NSScreen.main ?? NSScreen.screens[0]
         let frame = MenuPanelLayout.listFrame(anchor: anchor, screen: screen.visibleFrame)
+        listTargetFrame = frame
         presentation.panelSize = frame.size
         hideEditor()
         presentation.prepareForOpening()
@@ -139,32 +164,55 @@ final class TaskMenuController: NSObject, ObservableObject {
             listPanel = panel
         }
         guard let panel = listPanel else { return }
-        let wasVisible = panel.isVisible
-
-        let shouldAnimate = !wasVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        panel.setFrame(shouldAnimate ? MenuPanelLayout.revealFrame(for: frame) : frame, display: true)
-        panel.alphaValue = shouldAnimate ? 0 : 1
+        let shouldAnimate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        panel.ignoresMouseEvents = false
+        if !panel.isVisible || !shouldAnimate {
+            panel.alphaValue = shouldAnimate ? 0 : 1
+            panel.setFrame(shouldAnimate ? MenuPanelLayout.revealFrame(for: frame) : frame, display: false)
+        }
         panel.makeKeyAndOrderFront(nil)
         monitorOutsideClicks()
         guard shouldAnimate else { return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = WorkspaceMotion.panelRevealDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
             panel.animator().setFrame(frame, display: true, animate: true)
         }
     }
 
     func dismiss() {
-        guard !isDismissing else { return }
-        isDismissing = true
+        guard presentation.isMenuVisible, let panel = listPanel else { return }
         presentation.menuDidHide()
         if let globalClickMonitor {
             NSEvent.removeMonitor(globalClickMonitor)
             self.globalClickMonitor = nil
         }
-        hideEditor()
-        listPanel?.orderOut(nil)
-        isDismissing = false
+        guard panel.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            hideEditor()
+            panel.orderOut(nil)
+            return
+        }
+        let opening = presentation.openGeneration
+        panel.ignoresMouseEvents = true
+        editorPanel?.ignoresMouseEvents = true
+        editorPanel?.makeFirstResponder(nil)
+        panel.makeFirstResponder(nil)
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = WorkspaceMotion.panelDismissDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().alphaValue = 0
+            // Reverse toward the original starting point even halfway through a reveal.
+            panel.animator().setFrame(MenuPanelLayout.revealFrame(for: listTargetFrame), display: true, animate: true)
+            if let editorPanel, editorPanel.isVisible { editorPanel.animator().alphaValue = 0 }
+        }, completionHandler: { [weak self] in
+            Task { @MainActor in
+                guard let self, !self.presentation.isMenuVisible,
+                      self.presentation.openGeneration == opening else { return }
+                self.hideEditor()
+                self.listPanel?.orderOut(nil)
+            }
+        })
     }
 
     private func monitorOutsideClicks() {
@@ -172,13 +220,16 @@ final class TaskMenuController: NSObject, ObservableObject {
         // Nonactivating panels leave the previous app active. Those clicks do
         // not reach the local monitor or trigger this app's resign notification.
         // Observe them only while a task panel is actually on screen.
-        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dismiss() }
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, !self.isStatusItemClick(event) else { return }
+                self.dismiss()
+            }
         }
     }
 
     private func showEditor(focus: MenuEditorField?) {
-        guard let store, let id = presentation.selectedTaskID,
+        guard presentation.isMenuVisible, let store, let id = presentation.selectedTaskID,
               store.task(id: id) != nil, let listPanel, listPanel.isVisible else {
             presentation.editorDidHide()
             return
@@ -189,6 +240,7 @@ final class TaskMenuController: NSObject, ObservableObject {
             editorPanel = panel
         }
         guard let editorPanel else { return }
+        editorPanel.ignoresMouseEvents = false
         if editorPanel.contentView == nil {
             MenuEditorHostingView.install(in: editorPanel, rootView:
                 FloatingTaskEditor()
@@ -227,8 +279,8 @@ final class TaskMenuController: NSObject, ObservableObject {
             context.duration = WorkspaceMotion.panelRevealDuration
             editorPanel.animator().alphaValue = 1
             editorPanel.animator().setFrame(targetFrame, display: true, animate: true)
-        }, completionHandler: {
-            Task { @MainActor [weak self] in
+        }, completionHandler: { [weak self] in
+            Task { @MainActor in
                 guard let self, self.editorRevealGeneration == generation else { return }
                 self.isEditorRevealing = false
                 self.positionEditor()
@@ -251,7 +303,8 @@ final class TaskMenuController: NSObject, ObservableObject {
 
     @discardableResult
     private func positionEditor() -> CGRect? {
-        guard !isEditorRevealing, let listPanel, let editorPanel, let id = presentation.selectedTaskID else { return nil }
+        guard presentation.isMenuVisible, !isEditorRevealing, let listPanel, let editorPanel,
+              let id = presentation.selectedTaskID else { return nil }
         let screen = listPanel.screen ?? NSScreen.main ?? NSScreen.screens[0]
         let frame = MenuPanelLayout.editorFrame(list: listPanel.frame,
                                                 row: presentation.rowFrames[id], screen: screen.visibleFrame)
@@ -275,6 +328,7 @@ final class TaskMenuController: NSObject, ObservableObject {
         let panel = TaskMenuPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = title
         panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
         panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = false
         panel.level = .floating
