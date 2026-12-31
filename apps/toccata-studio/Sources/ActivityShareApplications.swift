@@ -16,11 +16,11 @@ struct ActivityShareApplications: View {
                     .foregroundStyle(muted)
                     .padding(.top, 24)
             } else {
-                VStack(spacing: 48) {
+                VStack(spacing: 18) {
                     bar(L10n.tr("时长"), fraction: \.fraction)
                     bar(L10n.tr("按键"), fraction: distribution.keyFraction(for:))
                 }
-                .padding(.vertical, 44)
+                .padding(.vertical, 24)
 
                 Rectangle().fill(muted.opacity(0.16)).frame(height: 1)
                 HStack(alignment: .top, spacing: 10) {
@@ -28,7 +28,7 @@ struct ActivityShareApplications: View {
                         legend(segment)
                     }
                 }
-                .padding(.top, 30)
+                .padding(.top, 24)
             }
         }
         .font(.system(size: 22))
