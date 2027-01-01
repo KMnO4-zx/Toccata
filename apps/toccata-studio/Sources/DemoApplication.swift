@@ -22,6 +22,7 @@ enum ToccataDemoApplication {
                 DockIconSettings.defaultsKey: false,
                 HydrationReminderController.enabledKey: false,
                 MenuBarSettings.defaultPageKey: MenuPanelPage.tasks.rawValue,
+                "aiActivity.showRhythmCurves": true,
                 "workspacePrimaryColumnFraction": 0.49
             ], forName: UserDefaults.argumentDomain)
             let application = NSApplication.shared
@@ -85,7 +86,10 @@ private final class DemoApplicationDelegate: NSObject, NSApplicationDelegate {
                 } else {
                     try await render(.tasks, size: NSSize(width: 1600, height: 960), filename: "todo-management.png")
                     try await render(.activity, size: NSSize(width: 1440, height: 1556), filename: "keyboard-activity.png")
-                    try await render(.aiActivity, size: NSSize(width: 1440, height: 1080), filename: "ai-activity.png")
+                    // The generated week includes idle hours. Simulate coverage so
+                    // those zeros are distinct from gaps, without starting capture.
+                    refresher.receive(Data(#"{"type":"capture","enabled":true}"#.utf8))
+                    try await render(.aiActivity, size: NSSize(width: 1440, height: 1140), filename: "ai-activity.png")
                     try await renderShare()
                 }
                 try FileManager.default.removeItem(at: directory)

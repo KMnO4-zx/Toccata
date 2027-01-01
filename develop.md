@@ -147,7 +147,7 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.toccata.core.
 
 - `todo-management.png` 展示工作台中的子任务、Markdown 详情和右侧的菜单栏小窗。
 - `keyboard-activity.png` 展示最近 7 天的应用分布、活跃时间线、键盘热力图和最近一年的活跃日历。
-- `ai-activity.png` 展示最近 7 天的按键与 Token 趋势、模型和工具占比。
+- `ai-activity.png` 展示最近 7 天的按键与 Token 双曲线、节奏重合度、模型和工具占比。演示数据包含 DeepSeek Harness 和 Antigravity。
 - `activity-share.png` 使用应用内的分享图渲染器导出昨天的活动，按键与 Token 时间线每 15 分钟一柱。
 
 演示版本使用独立的应用标识 `com.toccata.demo`。虚构任务和按当前日期生成的键盘事件写入临时目录，导出后删除。AI 活动页和分享图共用内存中的模拟用量，数据源指向临时目录，忽略真实工具的路径配置。演示版本不启动采集服务，不读取日常任务、键盘记录或 AI 会话，也不申请输入监控或屏幕录制权限。图片由原生视图离屏导出，侧栏使用相同内容的不透明容器。正常构建不包含演示入口及示例数据。可给脚本传入其他输出目录，已有同名图片会被覆盖。
@@ -202,6 +202,12 @@ SQLite 使用 WAL 模式。任务库与键盘库相互独立，统计缓存不�
 | OpenCode | 优先只读 `~/.local/share/opencode/opencode.db`，数据库不存在时读取同目录下的 `storage/message/` 历史 JSON | `OPENCODE_DB` 指定数据库文件，`XDG_DATA_HOME` 指定 `opencode/` 的上级目录 |
 | Kimi Code | `~/.kimi-code/sessions/` 和旧目录 `~/.kimi/sessions/` 下的 `wire.jsonl` | `KIMI_CODE_HOME` 和 `KIMI_SHARE_DIR` 分别指定两个目录的上级目录 |
 | ZCode | 只读 `~/.zcode/cli/db/db.sqlite`，用量表与旧助手消息按调用去重 | 固定路径 |
+| DeepSeek Harness | `~/.dsh/sessions/` 下的 `session.jsonl` 或 `session.vN.jsonl`，含 `.zstd` 压缩版本 | 依次查找 `DSH_HOME`、DSH NEXT 和 DSH Desktop 自定义目录、`DSH_DESKTOP_NEXT_HOME` |
+| Antigravity | `~/.gemini/antigravity/conversations/*.db`，缺少数据库时读取 `brain/<会话 ID>/.system_generated/logs/` 内的用量日志 | 同时检查同级 `antigravity-insiders`、`antigravity-ide`、`antigravity-cli` 和 `antigravity-acp` 目录 |
+
+DeepSeek Harness 会保留格式升级前的文件。每个会话只读版本号最高的一份，同版本取最近写入的文件。SwiftPM 会在构建时引入 [Zstandard](https://github.com/facebook/zstd)，用户无需单独安装解压工具。按同一轮的步骤合并流式用量和最终消息，优先采用响应中记录的实际模型名。
+
+Antigravity 桌面版读取 `steps.metadata` 中的用量，结合 `gen_metadata` 识别模型，按响应 ID 去重。CLI 还会按步骤编号合并日志和数据库的记录。同一会话的完整日志、简版日志和分片只取完整日志，缺少完整日志时使用简版。仅有旧版 `.pb` 的会话无法统计。
 
 会话文件可能含对话正文。Studio 在本机解析，不转发模型请求，也不依赖网关。缓存保存文件状态、用于去重的散列、模型名、时间和计数，不保存正文或密钥。在“通用配置”中关闭某个工具后，Studio 停止读取并清理该工具的缓存，保留原始会话。
 
@@ -209,7 +215,9 @@ Studio 只统计有用量记录的模型调用，并在每个工具内去重。�
 
 工具占比的分母是所选时段内全部工具的总 Token，零用量工具不占位置。切换工具会筛选 AI 趋势、明细和模型占比。全机按键沿用“键盘与应用”页的去重口径，无法据此把按键归属到某次调用。
 
-单日趋势默认每 15 分钟一柱，可选每 5 分钟或每小时。2 到 7 个自然日默认按小时显示，可选每 3 小时或按天。更长时段按天显示。两行共用时间边界，每天从本地零点重新分段。按键次数由去重后的按下事件按 5 分钟汇总，缺少该字段的旧日缓存首次读取时按日重建。AI 用量按去重后的调用时间和模型在内存中汇总到 5 分钟，切换粒度时复用当前快照。
+今日、昨日和自定义单日趋势默认每 5 分钟一格，可选每 15 分钟或每小时。本周和 2 到 7 个自然日默认按小时显示，可选每 3 小时或按天。更长时段按天显示。两项指标共用时间边界，每天从本地零点重新分段。按键次数由去重后的按下事件按 5 分钟汇总，缺少该字段的旧日缓存首次读取时按日重建。AI 用量按去重后的调用时间和模型在内存中汇总到 5 分钟，切换粒度时复用当前快照。
+
+今日、昨日和自定义单日选每 5 分钟，本周和最近 7 天选每小时时，可查看双曲线和节奏重合度。两条曲线分别取本地今天之前 28 个完整日、同粒度非零值的第 90 百分位为参考上限，Token 跟随工具筛选。缺少历史非零值的那条曲线改用所选时段。每格计数除以各自上限后截到 0–1，单日再按 1∶2∶1 对相邻三格加权，缺失的相邻格不参与加权。共同空闲或任一项缺失的格子不计分。双方数据均可用的格子里，按键和 Token 在平滑前各有至少 3 个非零格才计算分数。分数为 100 × 逐格较小值之和 ÷ 逐格较大值之和，四舍五入到整数。它描述整个时段的活动重合程度，无法判断输入内容或工作效率。
 
 模型占比以当前筛选后的总 Token 为分母，跨工具合并完全同名的模型。缺失或无效的模型标识归入“未标明模型”。升级后首次刷新会重新读取已授权的旧缓存对应的源文件，期间仍可查看已缓存的用量。点击色块或图例可切换单个模型名的模糊状态。本机偏好设置只记录选中名称的散列。此操作仅遮挡界面文字，统计缓存仍保留模型名。
 
@@ -299,8 +307,9 @@ Fn（键码 `63`）的实际按住区间单独合并、裁剪和汇总，**不�
 | Markdown 详情编辑 | `TaskMarkdown.swift`、`MarkdownTextEditor.swift` |
 | 活跃统计、排行与缓存 | `ActivityModels.swift`、`ActivityRepository.swift`、`StatsRepository.swift`、`DailyStatisticsCache.swift` |
 | 键盘与应用、活跃时间线与日历 | `ActivityView.swift`、`AppUsageDistributionView.swift`、`ActivityTimelineView.swift`、`CalendarHeatmapView.swift` |
-| AI 活动授权、本机用量读取与缓存 | `AIConsentView.swift`、`AIActivityStore.swift`、`AIUsageIndex.swift`、`AIMessageReader.swift`、`AICodexReader.swift`、`AIOpenCodeReader.swift`、`AIKimiReader.swift`、`AIZCodeReader.swift` |
+| AI 活动授权、本机用量读取与缓存 | `AIConsentView.swift`、`AIActivityStore.swift`、`AIUsageIndex.swift`、`AIMessageReader.swift`、`AICodexReader.swift`、`AIOpenCodeReader.swift`、`AIKimiReader.swift`、`AIZCodeReader.swift`、`AIHarnessFiles.swift`、`AIDeepSeekReader.swift`、`AIZstdReader.swift`、`AIAntigravityReader.swift` |
 | AI 活动趋势、总 Token、模型与工具占比 | `AIUsage.swift`、`AIActivitySeries.swift`、`AIActivityView.swift`、`AIComparisonView.swift`、`AITrendPlot.swift`、`AIModelDistributionView.swift`、`AIToolDistributionView.swift` |
+| 节奏重合度、历史参考和双曲线 | `AIRhythm.swift`、`AIRhythmHistory.swift`、`AIRhythmBadge.swift`、`AIRhythmPlot.swift` |
 | 键盘热力图与实时反馈 | `KeyboardLayout.swift`、`KeyboardHeatmapView.swift`、`LiveKeyboardHeatmapView.swift`、`LiveKeyboardFeedback.swift` |
 | 分享图片 | `ActivityShareSnapshot.swift`、`ActivityShareCard.swift`、`ActivityShareApplications.swift`、`ActivitySharePopover.swift` |
 | 语言、外观与动画 | `LanguageSettings.swift`、`AppearanceSettings.swift`、`WorkspaceMotion.swift` |

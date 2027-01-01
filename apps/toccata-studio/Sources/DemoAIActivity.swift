@@ -21,7 +21,9 @@ enum DemoAIActivity {
                 (.codex, "gpt-5.2-codex", weekend ? 40..<44 : 36..<45),
                 (.kimiCode, "kimi-k2", weekend ? 44..<47 : 45..<50),
                 (.claude, "claude-sonnet-4-5", weekend ? 60..<64 : 54..<64),
-                (.codex, "gpt-5.2", weekend ? 64..<67 : 64..<71)
+                (.codex, "gpt-5.2", weekend ? 64..<67 : 64..<71),
+                (.deepSeek, "deepseek-flash", weekend ? 47..<49 : 50..<54),
+                (.antigravity, "gemini-3-pro", weekend ? 67..<69 : 70..<75)
             ]
             for (tool, model, quarters) in sessions {
                 let intensity = 3 + next(11)

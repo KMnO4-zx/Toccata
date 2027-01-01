@@ -76,18 +76,20 @@ Open **Time & activity → Keyboard & Apps** and choose today, yesterday, the la
 
 ## AI Activity
 
-Open **Time & activity → AI activity**, select the tools you want to track, and choose **Enable AI activity**. Toccata reads local usage from Claude Code, Codex, OpenCode, Kimi Code, and ZCode without a gateway.
+Open **Time & activity → AI activity**, select the tools you want to track, and choose **Enable AI activity**. Toccata reads local usage from Claude Code, Codex, OpenCode, Kimi Code, ZCode, DeepSeek Harness, and Antigravity without a gateway. It checks enabled tools each time you open the page. Click **Refresh** to check again.
 
-Single-day charts default to 15-minute intervals. Use the interval picker beside **Activity trends** to switch to 5-minute or hourly intervals. For two to seven days, the chart defaults to hourly intervals, with three-hour and daily options. Longer periods use daily totals.
+Today, Yesterday, and custom single-day ranges default to five-minute intervals, with 15-minute and hourly options. This week, the last seven days, and other two- to seven-day ranges default to hourly intervals, with three-hour and daily options. Longer periods use daily totals.
 
-The summary below the chart shows totals for the selected period. Hover to see keystrokes and tokens for one interval. Click the chart to browse with the left and right arrow keys. Move the pointer away or press Esc to return to the totals.
+Switch between lines and bars in the five-minute view for a single day or the hourly view for **This week** and **Last 7 days**. Toccata remembers the chart style. The solid blue and dashed purple lines show relative keystroke and token activity. Hatching marks their overlap. The closer **Rhythm overlap** is to 100, the more closely the two patterns match over the entire period. Click the score for the calculation and data requirements.
+
+The summary below the chart shows totals for the selected period. Hover to see actual keystrokes and tokens for one interval, then move the pointer away to return to the totals. Click to pin an interval and browse with the left and right arrow keys. Click the same interval again or press Esc to unpin it.
 
 Total tokens include uncached input, output (including reasoning), cache reads and cache writes. Hover over a segment or legend label to see the token and request counts.
 
 - **Token share by model** follows the selected period and tool. Identical model names are grouped together. Click a segment or name to blur it and click again to reveal it. You can blur multiple names. Toccata remembers your choices on this Mac. This only changes the display and keeps percentages and usage visible.
 - **Token share by tool** shows the distribution for the selected period in each tool’s brand color. Click to filter the chart and model shares, then click again to show all tools. The Mac-wide key count and the tool shares stay unchanged.
 
-![AI Activity compares hourly keystrokes and tokens over seven days, with token shares by model and tool shown using sample data](images/en/ai-activity.png)
+![AI Activity shows seven days of keystroke and token intensity, their rhythm overlap score, and token shares by model and tool using sample data](images/en/ai-activity.png)
 
 Tracking is off by default. Each newly detected tool needs your approval. Session files may contain conversation text. Toccata processes them locally and stores model names, counts, timestamps, and hashes for deduplication. It saves no conversation text or credentials. Turning off a tool in **General settings** clears its statistics from Toccata and leaves the original sessions intact. [Local usage counts (Chinese)](develop.md#ai-活动) may differ from your provider’s bill.
 
