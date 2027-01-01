@@ -105,11 +105,13 @@ final class AIActivityStore: ObservableObject {
 
     func refresh(after seconds: TimeInterval = 0) {
 #if !TOCCATA_DEMO
-        guard !enabled.isEmpty, scan == nil,
-              lastChecked.map({ Date().timeIntervalSince($0) >= seconds }) ?? true else { return }
+        guard !enabled.isEmpty, scan == nil else { return }
+        if seconds > 0, let lastChecked, Date().timeIntervalSince(lastChecked) < seconds { return }
         detect()
         let token = revision
         let tools = AIHarness.allCases.filter(enabled.contains)
+        // Include cache warm-up in the busy state, even for a very fast scan.
+        importing = tools.first
         scan = Task(priority: .utility) { [index, cleanup] in
             await cleanup?.value
             guard !Task.isCancelled else { return }
@@ -119,7 +121,7 @@ final class AIActivityStore: ObservableObject {
                 if let cached { summaries[tool] = cached }
             }
             for tool in tools {
-                importing = tool
+                if importing != tool { importing = tool }
                 let summary: AISourceSummary
                 do {
                     summary = try await index.refresh(tool) { [weak self] partial in

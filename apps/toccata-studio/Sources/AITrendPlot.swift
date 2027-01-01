@@ -1,21 +1,30 @@
 import SwiftUI
 
 /// One drawing surface for both tracks. Moving the cursor only updates the overlay and detail.
-struct AITrendPlot: View, Equatable {
+struct AITrendPlot: View, Equatable, Animatable {
     let series: AIActivitySeries
     let tokenColor: Color
     let now: Date
+    let rhythm: AIRhythm?
+    var blend: CGFloat
+
+    var animatableData: CGFloat {
+        get { blend }
+        set { blend = newValue }
+    }
 
     static let trackHeight: CGFloat = 72
     static let spacing: CGFloat = 10
     static let tickHeight: CGFloat = 20
     static let height = 2 * (trackHeight + spacing) + tickHeight
+    static let baseline = 2 * trackHeight + spacing
+    static let curveHeight = baseline - 8
 
     var body: some View {
         Canvas { context, size in
             guard !series.points.isEmpty else { return }
             let pitch = size.width / CGFloat(series.points.count)
-            let bottom = Self.trackHeight * 2 + Self.spacing
+            let bottom = Self.baseline
             if series.span == .week && series.granularity != .day {
                 var boundaries = Path()
                 for columns in series.dayColumns.dropFirst() {
@@ -25,10 +34,22 @@ struct AITrendPlot: View, Equatable {
                 }
                 context.stroke(boundaries, with: .color(.primary.opacity(0.08)), lineWidth: 1)
             }
-            track(&context, bottom: Self.trackHeight, pitch: pitch, peak: series.keyPeak,
-                  color: .blue, value: { $0.keys })
-            track(&context, bottom: bottom, pitch: pitch, peak: series.tokenPeak,
-                  color: tokenColor, value: { $0.usage?.totalTokens })
+            // Collapse the two baselines onto one without moving the time axis.
+            let progress = rhythm == nil ? 0 : min(1, max(0, blend))
+            let keyBottom = Self.trackHeight + (bottom - Self.trackHeight) * progress
+            if progress < 1 {
+                var bars = context
+                bars.opacity = 1 - progress
+                track(&bars, bottom: keyBottom, pitch: pitch, peak: series.keyPeak,
+                      color: .blue, value: { $0.keys })
+                track(&bars, bottom: bottom, pitch: pitch, peak: series.tokenPeak,
+                      color: tokenColor, value: { $0.usage?.totalTokens })
+            }
+            if let rhythm, progress > 0 {
+                var curves = context
+                curves.opacity = progress
+                drawCurves(&curves, rhythm: rhythm, pitch: pitch, keyBottom: keyBottom, progress: progress)
+            }
             axis(&context, width: size.width, pitch: pitch)
         }
     }

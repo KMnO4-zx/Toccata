@@ -7,7 +7,6 @@ struct AIActivityView: View {
     @ObservedObject private var language = LanguageSettings.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showSettings = false
-    @State private var busy = false
 
     var body: some View {
         let _ = language.language
@@ -23,8 +22,7 @@ struct AIActivityView: View {
                     }
                     Spacer()
                     if !store.enabled.isEmpty {
-                        syncStatus
-                        Divider().frame(height: 16).padding(.horizontal, 4)
+                        AIUsageRefreshControl(store: store, isActive: isActive)
                         Button { showSettings.toggle() } label: {
                             Label(L10n.tr("管理工具"), systemImage: "slider.horizontal.3")
                         }
@@ -56,35 +54,108 @@ struct AIActivityView: View {
         .background(TaskScrollerStyle())
         .onChange(of: store.enabled.isEmpty) { if $0 { showSettings = false } }
         .onChange(of: isActive) { if !$0 { showSettings = false } }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            guard isActive else { return }
-            store.detect()
-            store.refresh(after: 5)
+        // The workspace keeps visited pages mounted. Refresh on each entry,
+        // independently of the slower polling loop and its keyboard snapshot.
+        .task(id: isActive) {
+            guard isActive, !Task.isCancelled else { return }
+            store.refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { event in
+            guard isActive, event.object is WorkbenchWindow else { return }
+            if store.enabled.isEmpty { store.detect() }
+            else { store.refresh() }
+        }
+    }
+}
+
+@MainActor
+private struct AIUsageRefreshControl: View {
+    @ObservedObject var store: AIActivityStore
+    let isActive: Bool
+    @ObservedObject private var language = LanguageSettings.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showProgress = false
+    @State private var feedback: Feedback = .idle
+
+    private enum Feedback { case idle, requested, complete }
+
+    private var busy: Bool {
+        isActive && store.importing != nil && (showProgress || feedback == .requested || store.lastChecked == nil)
+    }
+
+    private var needsRetry: Bool {
+        store.summaries.values.contains { $0.unavailable || $0.cacheFailure }
+    }
+
+    private var title: String {
+        if busy { return L10n.tr("刷新中") }
+        if needsRetry { return L10n.tr("重试") }
+        return feedback == .complete ? L10n.tr("已刷新") : L10n.tr("刷新")
+    }
+
+    var body: some View {
+        let _ = language.language
+        HStack(spacing: 12) {
+            Group {
+                if busy, let tool = store.importing {
+                    Text(L10n.tr("正在同步 \(tool.title)…"))
+                } else if let date = store.lastChecked {
+                    Text(L10n.tr("上次检查 \(date.formatted(date: .omitted, time: .shortened))"))
+                }
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            Button {
+                store.refresh()
+                if store.importing != nil { feedback = .requested }
+            } label: {
+                // Reserve space for the longest label, so adjacent buttons stay put.
+                ZStack {
+                    Label(L10n.tr("刷新中"), systemImage: "arrow.clockwise").hidden().accessibilityHidden(true)
+                    HStack(spacing: 5) {
+                        icon.frame(width: 14, height: 14)
+                        Text(title)
+                    }
+                }
+                .fixedSize()
+            }
+            .disabled(busy)
+            .help(L10n.tr("打开 AI 活动时会自动刷新，也可点击立即检查已开启的工具。"))
+            .accessibilityIdentifier("ai-activity-refresh")
+            .accessibilityLabel(busy || needsRetry ? title : L10n.tr("刷新用量"))
+            .animation(reduceMotion ? nil : WorkspaceMotion.editFocus, value: feedback)
+        }
+        .onChange(of: isActive) { if !$0 { feedback = .idle } }
+        .onChange(of: store.enabled) { _ in feedback = .idle }
+        .onChange(of: store.lastChecked) { date in
+            if date != nil, feedback == .requested { feedback = .complete }
+        }
+        .task(id: feedback) {
+            guard feedback == .complete else { return }
+            do { try await Task.sleep(for: .seconds(1.4)) } catch { return }
+            feedback = .idle
         }
         .task(id: isActive && store.importing != nil) {
-            guard isActive, store.importing != nil else { busy = false; return }
-            do { try await Task.sleep(nanoseconds: 220_000_000) }
-            catch { return }
-            if !Task.isCancelled { busy = true }
+            // Keep short automatic checks quiet, while clicks respond immediately.
+            showProgress = false
+            guard isActive, store.importing != nil else { return }
+            do { try await Task.sleep(for: .milliseconds(220)) } catch { return }
+            showProgress = true
         }
     }
 
-    private var syncStatus: some View {
-        HStack(spacing: 8) {
-            if isActive, let tool = store.importing, busy || store.lastChecked == nil {
-                ProgressView().controlSize(.small)
-                Text(L10n.tr("正在同步 \(tool.title)…"))
-            } else if let date = store.lastChecked {
-                Text(L10n.tr("上次检查 \(date.formatted(date: .omitted, time: .shortened))"))
-            }
-            Button { store.refresh() } label: { Image(systemName: "arrow.clockwise") }
-                .disabled(store.importing != nil)
-                .help(L10n.tr("刷新用量")).accessibilityLabel(L10n.tr("刷新用量"))
+    @ViewBuilder private var icon: some View {
+        if busy {
+            if reduceMotion { Image(systemName: "hourglass") }
+            else { ProgressView().controlSize(.small) }
+        } else if needsRetry {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+        } else if feedback == .complete {
+            Image(systemName: "checkmark").foregroundStyle(.green)
+        } else {
+            Image(systemName: "arrow.clockwise")
         }
-        .frame(height: 18)
-        .buttonStyle(.borderless)
-        .font(.caption)
-        .foregroundStyle(.secondary)
     }
 }
 
@@ -119,16 +190,25 @@ private struct AIActivityContent: View {
     @State private var keyboard: ActivitySnapshot?
     @State private var keyboardInterval: DateInterval?
     @State private var keyboardGeneration: Int?
-    @State private var visibleInterval: DateInterval?
+    @State private var visibleRange: ActivityRange?
     @State private var loadingRange = false
-    @State private var plotted: AIActivitySeries?
+    @State private var plotted: ChartResult?
+    @State private var history = AIRhythmHistory()
     @State private var granularities: [AITrendSpan: AITrendGranularity] = [:]
+
+    private struct ChartResult: Equatable {
+        let series: AIActivitySeries
+        let rhythm: AIRhythm?
+        let optionsSpan: AITrendSpan
+    }
 
     // The snapshot and its reference time are always published together. A live
     // keystroke or a popover update does not require another month of aggregation.
     private struct ChartRequest: Equatable {
         let interval: DateInterval
+        let optionsSpan: AITrendSpan
         let granularity: AITrendGranularity
+        let showsRhythm: Bool
         let now: Date
         let captureAvailable: Bool
         let summaries: [AIHarness: AISourceSummary]
@@ -137,20 +217,24 @@ private struct AIActivityContent: View {
 
     private var available: [AIHarness] { AIHarness.allCases.filter(store.enabled.contains) }
     private var requested: DateInterval { range.interval(now: now, calendar: .current) }
-    private var interval: DateInterval { visibleInterval ?? requested }
 
     var body: some View {
-        let span = AITrendSpan(interval)
-        let request = isActive ? ChartRequest(interval: interval,
-            granularity: granularities[span] ?? span.defaultGranularity, now: now,
+        let presented = visibleRange ?? range
+        let interval = presented.interval(now: now, calendar: .current)
+        let span = presented.trendSpan(for: interval)
+        let step = granularities[span] ?? presented.rhythmGranularity ?? span.defaultGranularity
+        let request = isActive && keyboard != nil ? ChartRequest(interval: interval, optionsSpan: span,
+            granularity: step, showsRhythm: presented.rhythmGranularity == step, now: now,
             captureAvailable: captureEnabled && !permissionRequired,
             summaries: store.summaries, tool: tool) : nil
         VStack(alignment: .leading, spacing: 16) {
             filters
             status
-            if let series = plotted, series.isAuthorized(by: store.enabled) {
-                AIComparisonView(series: series, tool: series.tool, now: now, loadingRange: loadingRange) {
-                    granularities[series.span] = $0
+            if let plotted, plotted.series.isAuthorized(by: store.enabled) {
+                let series = plotted.series
+                AIComparisonView(series: series, rhythm: plotted.rhythm, optionsSpan: plotted.optionsSpan,
+                                 tool: series.tool, now: now, loadingRange: loadingRange) {
+                    granularities[plotted.optionsSpan] = $0
                 }
                 if series.byModel.values.contains(where: { $0.totalTokens > 0 }) {
                     AIModelDistributionView(byModel: series.byModel)
@@ -177,19 +261,27 @@ private struct AIActivityContent: View {
         }
         .onChange(of: store.enabled) { enabled in
             if let tool, !enabled.contains(tool) { self.tool = nil }
-            if let plotted, !plotted.isAuthorized(by: enabled) { self.plotted = nil }
+            if let plotted, !plotted.series.isAuthorized(by: enabled) {
+                self.plotted = nil
+            }
         }
         .onChange(of: isActive) { if !$0 { calendarOpen = false } }
         .task(id: request) {
             guard let request, !Task.isCancelled else { return }
             let snapshot = keyboard
+            let calendar = Calendar.current
             let next = await Task.detached(priority: .userInitiated) {
-                AIActivitySeries(interval: request.interval, now: request.now, keyboard: snapshot,
+                AIActivitySeries(interval: request.interval, now: request.now, calendar: calendar, keyboard: snapshot,
                     captureAvailable: request.captureAvailable, summaries: request.summaries, tool: request.tool,
                     granularity: request.granularity)
             }.value
             guard !Task.isCancelled, next.isAuthorized(by: store.enabled) else { return }
-            if plotted != next { plotted = next }
+            let nextRhythm = request.showsRhythm
+                ? await history.rhythm(for: next, now: request.now, calendar: calendar, summaries: request.summaries)
+                : nil
+            guard !Task.isCancelled, next.isAuthorized(by: store.enabled) else { return }
+            let result = ChartResult(series: next, rhythm: nextRhythm, optionsSpan: request.optionsSpan)
+            if plotted != result { plotted = result }
         }
         .task(id: isActive ? range : nil) {
             guard isActive else { return }
@@ -198,7 +290,7 @@ private struct AIActivityContent: View {
             // Otherwise keep both tracks and their date label together until ready.
             if let loaded = keyboardInterval {
                 if keyboard?.errorMessage == nil, loaded.start <= requested.start, loaded.end >= requested.end {
-                    visibleInterval = requested
+                    visibleRange = selected
                 }
                 // Switching back within the polling interval shouldn't start
                 // another database read unless the local day or input changed.
@@ -226,7 +318,7 @@ private struct AIActivityContent: View {
                 keyboard = result
                 keyboardInterval = bounds
                 keyboardGeneration = generation
-                visibleInterval = bounds
+                visibleRange = selected
                 do { try await Task.sleep(nanoseconds: 5_000_000_000) }
                 catch { return }
             }
@@ -259,7 +351,7 @@ private struct AIActivityContent: View {
             Spacer(minLength: 0)
             SettingsPopoverPicker(title: L10n.tr("AI 工具"), options: [nil] + available.map { Optional($0) },
                                   selection: $tool, optionTitle: { $0?.title ?? L10n.tr("全部工具") },
-                                  popoverWidth: 174)
+                                  popoverWidth: 210)
                 .accessibilityIdentifier("ai-activity-filter")
         }
     }

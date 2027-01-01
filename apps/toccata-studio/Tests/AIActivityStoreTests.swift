@@ -16,6 +16,39 @@ final class AIActivityStoreTests: XCTestCase {
 
     private enum XCTWaiterError: Error { case timedOut }
 
+    func testImmediateRefreshBypassesPollingDelayAndSharesAnActiveScan() async throws {
+        let suite = "Toccata.AIActivityTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let locations = AISourceLocations(home: home, environment: [:])
+        let folder = try XCTUnwrap(locations.roots(.claude).first)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: home)
+        }
+        let store = AIActivityStore(defaults: defaults, locations: locations,
+                                    cacheDirectory: home.appendingPathComponent("cache"))
+        store.setEnabled([.claude])
+        try await waitUntil { store.lastChecked != nil }
+        let firstCheck = store.lastChecked
+        let row = #"{"type":"assistant","timestamp":910000,"message":{"id":"a","usage":{"output_tokens":11}}}"#
+        try Data(row.utf8).write(to: folder.appendingPathComponent("new.jsonl"))
+        store.refresh(after: 12)
+        XCTAssertNil(store.importing)
+
+        var scans = [AIHarness]()
+        let subscription = store.$importing.compactMap { $0 }.sink { scans.append($0) }
+        store.refresh()
+        XCTAssertEqual(store.importing, .claude)
+        store.refresh()
+        try await waitUntil { store.lastChecked != firstCheck }
+        subscription.cancel()
+        XCTAssertEqual(scans, [.claude])
+        XCTAssertNil(store.importing)
+        XCTAssertEqual(store.shareSummaries[.claude]?.fiveMinuteBuckets[900_000]?[.unknown]?.output, 11)
+    }
+
     func testLaunchClearsLeftoverCacheWithoutReopeningRevokedSource() async throws {
         let suite = "Toccata.AIActivityTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
