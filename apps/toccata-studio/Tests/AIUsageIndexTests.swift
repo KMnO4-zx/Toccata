@@ -31,11 +31,14 @@ final class AIUsageIndexTests: XCTestCase {
         let defaults = AISourceLocations(home: home, environment: [:])
         XCTAssertTrue(defaults.detected().isEmpty)
         for dir in [".codex/archived_sessions", ".claude/projects", ".kimi/sessions",
-                    ".local/share/opencode/storage/message", ".zcode/cli/db"] {
+                    ".local/share/opencode/storage/message", ".zcode/cli/db", ".dsh/sessions",
+                    ".gemini/antigravity/conversations"] {
             try FileManager.default.createDirectory(at: home.appendingPathComponent(dir), withIntermediateDirectories: true)
         }
         XCTAssertFalse(defaults.detected().contains(.zCode))
         try Data().write(to: home.appendingPathComponent(".zcode/cli/db/db.sqlite"))
+        XCTAssertFalse(defaults.detected().contains(.antigravity))
+        try Data().write(to: home.appendingPathComponent(".gemini/antigravity/conversations/first.db"))
         XCTAssertEqual(defaults.detected(), Set(AIHarness.allCases))
         let database = home.appendingPathComponent(".local/share/opencode/opencode.db")
         try Data().write(to: database)
@@ -43,9 +46,10 @@ final class AIUsageIndexTests: XCTestCase {
         let custom = AISourceLocations(home: home, environment: [
             "CODEX_HOME": home.path + "/codex", "CLAUDE_CONFIG_DIR": home.path + "/claude",
             "KIMI_CODE_HOME": home.path + "/new", "KIMI_SHARE_DIR": home.path + "/old",
-            "XDG_DATA_HOME": home.path + "/xdg"
+            "XDG_DATA_HOME": home.path + "/xdg", "DSH_HOME": home.path + "/custom"
         ])
-        XCTAssertEqual(custom.detected(), [.zCode])
+        XCTAssertEqual(custom.detected(), [.zCode, .antigravity])
+        XCTAssertEqual(custom.roots(.deepSeek).first?.path, home.path + "/custom/sessions")
         XCTAssertEqual(custom.roots(.codex).map(\.path), [home.path + "/codex/sessions", home.path + "/codex/archived_sessions"])
         XCTAssertEqual(custom.roots(.claude).first?.path, home.path + "/claude/projects")
         XCTAssertEqual(custom.roots(.kimiCode).map(\.path), [home.path + "/new/sessions", home.path + "/old/sessions"])

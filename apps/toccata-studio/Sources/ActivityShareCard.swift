@@ -81,21 +81,17 @@ struct ActivityShareCard: View {
                 Divider().padding(.top, 36).padding(.bottom, 20)
                 HStack(alignment: .top, spacing: 16) {
                     Text(L10n.tr("AI 工具")).fixedSize()
-                    Spacer(minLength: 0)
-                    VStack(alignment: .trailing, spacing: 10) {
-                        // Three brand names fit in one line at poster scale.
-                        ForEach(0..<((tools.count + 2) / 3), id: \.self) { row in
-                            HStack(spacing: tools.count > 2 ? 20 : 38) {
-                                ForEach(tools.dropFirst(row * 3).prefix(3)) { item in
-                                    HStack(spacing: 9) {
-                                        Circle().fill(item.id.activityTint(in: .light))
-                                            .frame(width: 18, height: 18)
-                                        Text(item.id.title + " " + item.percentage)
-                                    }
-                                }
+                    UsageLegendLayout(horizontalSpacing: tools.count > 2 ? 20 : 38,
+                                      verticalSpacing: 10, trailing: true) {
+                        ForEach(tools) { item in
+                            HStack(spacing: 9) {
+                                Circle().fill(item.id.activityTint(in: .light))
+                                    .frame(width: 18, height: 18)
+                                Text(item.id.title + " " + item.percentage)
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .font(.system(size: 22)).foregroundStyle(muted)
                 .lineLimit(1).minimumScaleFactor(0.72)

@@ -26,6 +26,10 @@ enum AppActivityTint {
             return AIHarness.kimiCode.activityTint(in: scheme)
         case "dev.zcode.app":
             return AIHarness.zCode.activityTint(in: scheme)
+        case "com.deepseek.dsh":
+            return AIHarness.deepSeek.activityTint(in: scheme)
+        case "com.google.antigravity":
+            return AIHarness.antigravity.activityTint(in: scheme)
         default:
             // Swift's hashValue changes on relaunch. Keep an app's hue independent
             // of ranking, localized display name and whether its icon is available.

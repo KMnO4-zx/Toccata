@@ -64,3 +64,46 @@ struct UsageShareBar<Segment: UsageShareSegment>: View {
         .accessibilityHidden(true)
     }
 }
+
+/// Wrap whole name/percentage pairs, including the poster’s larger labels.
+struct UsageLegendLayout: Layout {
+    var horizontalSpacing: CGFloat = 6
+    var verticalSpacing: CGFloat = 4
+    var trailing = false
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let frames = frames(for: subviews, width: width)
+        return CGSize(width: frames.map(\.maxX).max() ?? 0, height: frames.last?.maxY ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = frames(for: subviews, width: bounds.width)
+        // The last item in each row determines its inset on the share card.
+        var inset: CGFloat = 0
+        for index in frames.indices.reversed() {
+            let frame = frames[index]
+            if trailing && (index + 1 == frames.count || frames[index + 1].minY != frame.minY) {
+                inset = bounds.width - frame.maxX
+            }
+            subviews[index].place(at: CGPoint(x: bounds.minX + inset + frame.minX, y: bounds.minY + frame.minY),
+                                  proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(for subviews: Subviews, width: CGFloat) -> [CGRect] {
+        var x: CGFloat = 0, y: CGFloat = 0, bottom: CGFloat = 0
+        return subviews.map { item in
+            var size = item.sizeThatFits(.unspecified)
+            size.width = min(size.width, width, 320)
+            if x > 0 && x + size.width > width {
+                x = 0
+                y = bottom + verticalSpacing
+            }
+            let frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
+            x = frame.maxX + horizontalSpacing
+            bottom = max(bottom, frame.maxY)
+            return frame
+        }
+    }
+}

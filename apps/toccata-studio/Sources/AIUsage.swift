@@ -1,7 +1,7 @@
 import Foundation
 
 enum AIHarness: String, CaseIterable, Identifiable, Sendable {
-    case claude, codex, openCode, kimiCode, zCode
+    case claude, codex, openCode, kimiCode, zCode, deepSeek, antigravity
     var id: String { rawValue }
 
     var title: String {
@@ -11,6 +11,8 @@ enum AIHarness: String, CaseIterable, Identifiable, Sendable {
         case .openCode: return "OpenCode"
         case .kimiCode: return "Kimi Code"
         case .zCode: return "ZCode"
+        case .deepSeek: return "DeepSeek Harness"
+        case .antigravity: return "Antigravity"
         }
     }
 }
@@ -89,31 +91,36 @@ enum AIJSONL {
         let maximumLine = 32 * 1024 * 1024
         var partial = Data()
         var skipping = false
-        while let chunk = try handle.read(upToCount: 512 * 1024), !chunk.isEmpty {
-            try Task.checkCancellation()
-            try chunk.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
-                guard let base = buffer.baseAddress else { return }
-                var offset = 0
-                while offset < buffer.count {
-                    let head = base.advanced(by: offset)
-                    let lf = memchr(head, 10, buffer.count - offset)
-                    let count = lf.map { head.distance(to: $0) } ?? buffer.count - offset
-                    if !skipping, partial.count + count <= maximumLine {
-                        if partial.isEmpty, lf != nil {
-                            if count > 0 { try body(Data(bytes: head, count: count)) }
-                        } else {
-                            partial.append(head.assumingMemoryBound(to: UInt8.self), count: count)
-                            if lf != nil { try body(partial) }
-                        }
+        func consume(_ buffer: UnsafeRawBufferPointer) throws {
+            guard let base = buffer.baseAddress else { return }
+            var offset = 0
+            while offset < buffer.count {
+                let head = base.advanced(by: offset)
+                let lf = memchr(head, 10, buffer.count - offset)
+                let count = lf.map { head.distance(to: $0) } ?? buffer.count - offset
+                if !skipping, partial.count + count <= maximumLine {
+                    if partial.isEmpty, lf != nil {
+                        if count > 0 { try body(Data(bytes: head, count: count)) }
                     } else {
-                        skipping = true
+                        partial.append(head.assumingMemoryBound(to: UInt8.self), count: count)
+                        if lf != nil { try body(partial) }
                     }
-                    if lf != nil {
-                        if !partial.isEmpty { partial = Data() }
-                        skipping = false
-                    }
-                    offset += count + 1
+                } else {
+                    skipping = true
                 }
+                if lf != nil {
+                    if !partial.isEmpty { partial = Data() }
+                    skipping = false
+                }
+                offset += count + 1
+            }
+        }
+        if url.pathExtension == "zstd" {
+            try AIZstdReader.forEachChunk(in: handle, consume)
+        } else {
+            while let chunk = try handle.read(upToCount: 512 * 1024), !chunk.isEmpty {
+                try Task.checkCancellation()
+                try chunk.withUnsafeBytes(consume)
             }
         }
         if !skipping, !partial.isEmpty { try body(partial) }

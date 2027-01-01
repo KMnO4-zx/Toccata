@@ -70,7 +70,7 @@ struct AIModelDistributionView: View {
             } else {
                 UsageShareBar(segments: segments, highlighted: hovered,
                               tint: { colors[$0] ?? .gray }, onSelect: toggle, onHover: hover)
-                ModelLegendLayout {
+                UsageLegendLayout {
                     ForEach(segments) { segment in
                         legendItem(segment, color: colors[segment.id] ?? .gray)
                     }
@@ -275,38 +275,6 @@ private struct ModelLegendName: View, Animatable {
             } else if pointerX != nil {
                 pointerX = nil
             }
-        }
-    }
-}
-
-/// Keep a model and its percentage together even for long provider/model IDs.
-private struct ModelLegendLayout: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .infinity
-        let frames = frames(for: subviews, width: width)
-        return CGSize(width: frames.map(\.maxX).max() ?? 0, height: frames.last?.maxY ?? 0)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (item, frame) in zip(subviews, frames(for: subviews, width: bounds.width)) {
-            item.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
-                       proposal: ProposedViewSize(frame.size))
-        }
-    }
-
-    private func frames(for subviews: Subviews, width: CGFloat) -> [CGRect] {
-        var x: CGFloat = 0, y: CGFloat = 0, bottom: CGFloat = 0
-        return subviews.map { item in
-            var size = item.sizeThatFits(.unspecified)
-            size.width = min(size.width, width, 320)
-            if x > 0 && x + size.width > width {
-                x = 0
-                y = bottom + 4
-            }
-            let frame = CGRect(origin: CGPoint(x: x, y: y), size: size)
-            x = frame.maxX + 6
-            bottom = max(bottom, frame.maxY)
-            return frame
         }
     }
 }

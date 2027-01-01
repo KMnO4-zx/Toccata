@@ -175,7 +175,13 @@ final class ActivityShareTests: XCTestCase {
     func testPNGRenderCopyAndSaveUseIdenticalImageData() async throws {
         _ = NSApplication.shared
         let url = try database(sql: "")
-        let report = try ActivityShareSnapshot.load(range: .today, now: date(26, hour: 12), calendar: calendar, url: url)
+        let now = date(26, hour: 12)
+        let stamp = ActivityCalculator.milliseconds(date(26, hour: 9))
+        let source = AISourceSummary(fiveMinuteBuckets: [stamp: [.unknown: AIUsage(calls: 1, output: 10)]], updated: now)
+        let allTools = Dictionary(uniqueKeysWithValues: AIHarness.allCases.map { ($0, source) })
+        let report = try ActivityShareSnapshot.load(range: .today, now: now, calendar: calendar, url: url,
+                                                    summaries: allTools)
+        XCTAssertEqual(Set(report.series.byTool.keys), Set(AIHarness.allCases))
         let rendered = try await ActivityShareImage.render(report: report, identities: [:])
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data: rendered.png))
         XCTAssertEqual(bitmap.pixelsWide, 1440)

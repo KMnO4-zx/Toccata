@@ -4,6 +4,15 @@ import XCTest
 
 @MainActor
 final class AppActivityTintTests: XCTestCase {
+    func testHarnessAppsMatchTheirTokenShareColors() async {
+        for scheme in [ColorScheme.light, .dark] {
+            XCTAssertEqual(AppActivityTint.color(for: "com.deepseek.dsh", identity: nil, scheme: scheme),
+                           AIHarness.deepSeek.activityTint(in: scheme))
+            XCTAssertEqual(AppActivityTint.color(for: "com.google.antigravity", identity: nil, scheme: scheme),
+                           AIHarness.antigravity.activityTint(in: scheme))
+        }
+    }
+
     func testSharedBundleIdentifierUsesProductName() async {
         let chat = ApplicationIdentityCache.Identity(name: "ChatGPT", icon: nil)
         let codex = ApplicationIdentityCache.Identity(name: "Codex", icon: nil)

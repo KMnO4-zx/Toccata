@@ -41,13 +41,7 @@ struct AIToolDistributionView: View {
             } else {
                 UsageShareBar(segments: segments, highlighted: highlighted,
                               tint: { $0.activityTint(in: scheme) }, onSelect: toggle, onHover: hover)
-                ViewThatFits(in: .horizontal) {
-                    legend(segments)
-                    VStack(alignment: .leading, spacing: 4) {
-                        legend(Array(segments.prefix(3)))
-                        legend(Array(segments.dropFirst(3)))
-                    }
-                }
+                legend(segments)
             }
         }
         .animation(reduceMotion ? nil : WorkspaceMotion.detailChange, value: tools)
@@ -61,7 +55,7 @@ struct AIToolDistributionView: View {
     }
 
     private func legend(_ segments: [Segment]) -> some View {
-        HStack(spacing: 6) {
+        UsageLegendLayout {
             ForEach(segments) { segment in
                 let tool = segment.id
                 let selected = selection == tool
@@ -122,6 +116,10 @@ extension AIHarness {
             return Color(red: 0x17 / 255, green: 0x83 / 255, blue: 1)
         case .zCode:
             return scheme == .dark ? .white : Color(red: 0x14 / 255, green: 0x16 / 255, blue: 0x17 / 255)
+        case .deepSeek:
+            return Color(red: 0x4D / 255, green: 0x6B / 255, blue: 0xFE / 255)
+        case .antigravity:
+            return Color(red: 0x34 / 255, green: 0xA8 / 255, blue: 0x53 / 255)
         }
     }
 }

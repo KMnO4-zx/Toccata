@@ -10,7 +10,7 @@ struct AISourceLocations: Sendable {
          environment: [String: String] = ProcessInfo.processInfo.environment) {
         self.home = home
         let paths = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_DATA_HOME", "OPENCODE_DB",
-                     "KIMI_CODE_HOME", "KIMI_SHARE_DIR"]
+                     "KIMI_CODE_HOME", "KIMI_SHARE_DIR", "DSH_HOME", "DSH_DESKTOP_NEXT_HOME"]
         self.environment = environment.filter { paths.contains($0.key) }
     }
 
@@ -39,12 +39,23 @@ struct AISourceLocations: Sendable {
             return (current == legacy ? [current] : [current, legacy]).map { $0.appendingPathComponent("sessions") }
         case .zCode:
             return [home.appendingPathComponent(".zcode/cli/db/db.sqlite")]
+        case .deepSeek:
+            return [deepSeekHome.appendingPathComponent("sessions")]
+        case .antigravity:
+            return ["antigravity", "antigravity-insiders", "antigravity-ide", "antigravity-cli", "antigravity-acp"]
+                .map { home.appendingPathComponent(".gemini/" + $0) }
         }
     }
 
     func detected() -> Set<AIHarness> {
         Set(AIHarness.allCases.filter { tool in
-            roots(tool).contains { FileManager.default.fileExists(atPath: $0.path) }
+            if tool == .deepSeek, hasDeepSeekSettings { return true }
+            return roots(tool).contains { root in
+                if tool == .antigravity {
+                    return (try? antigravityFiles(in: root, detectOnly: true).isEmpty) == false
+                }
+                return FileManager.default.fileExists(atPath: root.path)
+            }
         })
     }
 
@@ -56,6 +67,11 @@ struct AISourceLocations: Sendable {
             var directory: ObjCBool = false
             guard manager.fileExists(atPath: root.path, isDirectory: &directory) else { continue }
             foundRoot = true
+            if tool == .deepSeek { return try deepSeekFiles(in: root) }
+            if tool == .antigravity {
+                files += try antigravityFiles(in: root)
+                continue
+            }
             if tool == .zCode || (tool == .openCode && !directory.boolValue) { return [root] }
             var failure: Error?
             guard directory.boolValue,
@@ -115,6 +131,7 @@ private struct AIFileStamp: Codable, Equatable {
 actor AIUsageIndex {
     private struct Entry: Codable {
         let stamp: AIFileStamp
+        let transcriptStamp: AIFileStamp?
         let calls: [AIUsageRecord]
         // Legacy entries still supply totals while the importer backfills model names.
         let includesModelMetadata: Bool?
@@ -181,13 +198,17 @@ actor AIUsageIndex {
         return result
     }
 
-    private func read(_ url: URL, tool: AIHarness, database: Bool) throws -> [AIUsageRecord] {
+    private func read(_ url: URL, tool: AIHarness, database: Bool, transcript: URL?) throws -> [AIUsageRecord] {
         let rows: [AIUsageRecord]
         switch tool {
         case .codex: rows = try AICodexReader.read(url)
         case .claude: rows = try AIMessageReader.claude(url)
         case .kimiCode: rows = try AIKimiReader.read(url)
         case .zCode: rows = try AIZCodeReader.database(url)
+        case .deepSeek: rows = try AIDeepSeekReader.read(url)
+        case .antigravity:
+            rows = try database ? AIAntigravityReader.database(url, transcript: transcript)
+                                : Array(AIAntigravityReader.transcript(url).values)
         case .openCode:
             rows = try database ? AIOpenCodeReader.database(url) : AIOpenCodeReader.message(url)
         }
@@ -205,17 +226,21 @@ actor AIUsageIndex {
         let previous = cached(tool)
         var cache = caches[tool] ?? Cache()
         let paths = try locations.files(tool)
-        var pending: [(url: URL, key: String, stamp: AIFileStamp, db: Bool)] = []
+        var pending: [(url: URL, key: String, stamp: AIFileStamp, db: Bool, log: URL?, logStamp: AIFileStamp?)] = []
         var found = Set<String>()
         var failed = false
         for url in paths {
             let key = hash(url.path)
             found.insert(key)
             let db = tool == .zCode || (tool == .openCode && url.pathExtension != "json")
+                || (tool == .antigravity && url.pathExtension == "db")
             do {
                 let stamp = try AIFileStamp(url, database: db)
-                if cache.files[key]?.stamp != stamp || cache.files[key]?.includesModelMetadata != true {
-                    pending.append((url, key, stamp, db))
+                let log = tool == .antigravity && db ? AISourceLocations.cliTranscript(for: url) : nil
+                let logStamp = try log.map { try AIFileStamp($0, database: false) }
+                let old = cache.files[key]
+                if old?.stamp != stamp || old?.transcriptStamp != logStamp || old?.includesModelMetadata != true {
+                    pending.append((url, key, stamp, db, log, logStamp))
                 }
             } catch { failed = true }
         }
@@ -225,8 +250,9 @@ actor AIUsageIndex {
         for item in pending.sorted(by: { $0.stamp.modified > $1.stamp.modified }) {
             try Task.checkCancellation()
             do {
-                let calls = try autoreleasepool { try read(item.url, tool: tool, database: item.db) }
-                cache.files[item.key] = Entry(stamp: item.stamp, calls: calls, includesModelMetadata: true)
+                let calls = try autoreleasepool { try read(item.url, tool: tool, database: item.db, transcript: item.log) }
+                cache.files[item.key] = Entry(stamp: item.stamp, transcriptStamp: item.logStamp,
+                                              calls: calls, includesModelMetadata: true)
             } catch is CancellationError { throw CancellationError() }
             catch { failed = true }
             if previous == nil, Date().timeIntervalSince(lastReport) >= 0.5 {
