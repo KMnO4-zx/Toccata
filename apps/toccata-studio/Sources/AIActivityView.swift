@@ -183,6 +183,8 @@ private struct AIActivityContent: View {
     let refresher: LiveRefresher
     let captureEnabled: Bool
     let permissionRequired: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("aiActivity.showRhythmCurves") private var prefersCurves = true
     @State private var range: ActivityRange = .lastSevenDays
     @State private var tool: AIHarness?
     @State private var calendarOpen = false
@@ -231,7 +233,8 @@ private struct AIActivityContent: View {
             if let plotted, plotted.series.isAuthorized(by: store.enabled) {
                 let series = plotted.series
                 AIComparisonView(series: series, rhythm: plotted.rhythm, optionsSpan: plotted.optionsSpan,
-                                 tool: series.tool, now: now, loadingRange: loadingRange) {
+                                 tool: series.tool, now: now, loadingRange: loadingRange,
+                                 prefersCurves: $prefersCurves) {
                     granularities[plotted.optionsSpan] = $0
                 }
                 if series.byModel.values.contains(where: { $0.totalTokens > 0 }) {
@@ -257,6 +260,9 @@ private struct AIActivityContent: View {
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        // The curve legend changes the trend card's height. Move both share
+        // cards and the footer in the same transaction as the plot.
+        .animation(reduceMotion ? nil : AIComparisonView.styleAnimation, value: prefersCurves)
         .onChange(of: store.enabled) { enabled in
             if let tool, !enabled.contains(tool) { self.tool = nil }
             if let plotted, !plotted.series.isAuthorized(by: enabled) {

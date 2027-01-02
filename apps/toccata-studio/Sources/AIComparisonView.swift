@@ -38,12 +38,15 @@ private extension AIRhythm.Movement {
 }
 
 struct AIComparisonView: View {
+    static let styleAnimation = Animation.easeInOut(duration: 0.28)
+
     let series: AIActivitySeries
     let rhythm: AIRhythm?
     let optionsSpan: AITrendSpan
     let tool: AIHarness?
     let now: Date
     let loadingRange: Bool
+    @Binding var prefersCurves: Bool
     let onGranularityChange: (AITrendGranularity) -> Void
 
     @ObservedObject private var language = LanguageSettings.shared
@@ -51,7 +54,6 @@ struct AIComparisonView: View {
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
     @Environment(\.colorScheme) private var scheme
     @Environment(\.workspacePageActive) private var pageActive
-    @AppStorage("aiActivity.showRhythmCurves") private var prefersCurves = true
     @AppStorage("aiActivity.smoothRhythm") private var smooth = false
     @State private var hover: Date?
     @State private var pinned: Date?
@@ -139,7 +141,7 @@ struct AIComparisonView: View {
             detail(point)
         }
         .aiActivityCard()
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: curves)
+        .animation(reduceMotion ? nil : Self.styleAnimation, value: curves)
         .onChange(of: plotID) { _ in clearSelection() }
         .onChange(of: curves) { _ in emphasis = 0 }
         .onValueChange(of: pageActive) {
