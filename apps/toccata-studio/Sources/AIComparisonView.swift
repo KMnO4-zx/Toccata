@@ -23,6 +23,20 @@ extension AITrendGranularity {
     }
 }
 
+private extension AIRhythm.Movement {
+    var title: String {
+        switch self {
+        case .peak: return L10n.tr("同步波峰")
+        case .valley: return L10n.tr("同步波谷")
+        case .rising: return L10n.tr("同步上升")
+        case .falling: return L10n.tr("同步下降")
+        case .opposite: return L10n.tr("方向相反")
+        case .mostlyKeys: return L10n.tr("按键变化更大")
+        case .mostlyTokens: return L10n.tr("Token 变化更大")
+        }
+    }
+}
+
 struct AIComparisonView: View {
     let series: AIActivitySeries
     let rhythm: AIRhythm?
@@ -34,19 +48,23 @@ struct AIComparisonView: View {
 
     @ObservedObject private var language = LanguageSettings.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
     @Environment(\.colorScheme) private var scheme
     @Environment(\.workspacePageActive) private var pageActive
     @AppStorage("aiActivity.showRhythmCurves") private var prefersCurves = true
+    @AppStorage("aiActivity.smoothRhythm") private var smooth = false
     @State private var hover: Date?
     @State private var pinned: Date?
     @FocusState private var focused: Bool
+    @State private var emphasis: CGFloat = 0
 
+    private var smoothingAnimation: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.24) }
     private var selection: Date? { pinned ?? hover }
     private var curves: Bool { rhythm != nil && prefersCurves }
     private var barTint: Color { tool?.activityTint(in: scheme) ?? .indigo }
-    private var tokenColor: Color { curves ? .indigo : barTint }
+    private var tokenColor: Color { curves ? AITrendPlot.tokenLine : barTint }
     private var chartHint: String {
-        curves ? L10n.tr("两条线表示相对强度，斜纹表示重合部分。悬停查看实际用量。") : L10n.tr("两行分别按各自峰值显示")
+        curves ? L10n.tr("每格显示按键和 Token 各占所选时段总量的比例。悬停图例可突出一条曲线，悬停图表可查看实际用量。") : L10n.tr("两行分别按各自峰值显示")
     }
     private struct PlotID: Hashable {
         let interval: DateInterval
@@ -98,37 +116,32 @@ struct AIComparisonView: View {
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(height: 32)
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: AITrendPlot.spacing) {
-                    legend(L10n.tr("全机按键"), peak: series.keyPeak, limit: rhythm?.keyLimit, color: .blue)
-                    legend(L10n.tr("总 Token"), peak: series.tokenPeak, limit: rhythm?.tokenLimit,
-                           color: tokenColor, dashed: true)
-                    Color.clear.frame(height: AITrendPlot.tickHeight)
+            VStack(spacing: 8) {
+                if curves, let rhythm {
+                    rhythmLegend(rhythm)
+                        .transition(.opacity)
                 }
-                .frame(width: 112, alignment: .leading)
-                .overlay(alignment: .bottomLeading) {
-                    if curves {
-                        HStack(spacing: 6) {
-                            Canvas { context, size in
-                                context.stroke(AITrendPlot.hatching(width: size.width, height: size.height),
-                                               with: .color(.indigo.opacity(0.55)), lineWidth: 1)
-                            }
-                            .frame(width: 18, height: 10)
-                            .background(.indigo.opacity(0.12))
-                            .clipShape(RoundedRectangle(cornerRadius: 2))
-                            Text(L10n.tr("重合部分")).font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    if curves, let rhythm {
+                        shareAxis(rhythm)
+                    } else {
+                        VStack(alignment: .leading, spacing: AITrendPlot.spacing) {
+                            barLegend(L10n.tr("全机按键"), peak: series.keyPeak, color: .blue)
+                            barLegend(L10n.tr("总 Token"), peak: series.tokenPeak, color: barTint)
+                            Color.clear.frame(height: AITrendPlot.tickHeight)
                         }
-                        .frame(height: AITrendPlot.tickHeight)
+                        .frame(width: 114, alignment: .leading)
                     }
+                    chart(point: point)
                 }
-                .animation(reduceMotion ? nil : WorkspaceMotion.branchChange, value: curves)
-                chart(point: point)
             }
             Divider()
             detail(point)
         }
         .aiActivityCard()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: curves)
         .onChange(of: plotID) { _ in clearSelection() }
+        .onChange(of: curves) { _ in emphasis = 0 }
         .onValueChange(of: pageActive) {
             if !pageActive {
                 clearSelection()
@@ -147,54 +160,111 @@ struct AIComparisonView: View {
     private func clearSelection() {
         pinned = nil
         hover = nil
+        emphasis = 0
     }
 
-    private func legend(_ title: String, peak: Int?, limit: Int?, color: Color, dashed: Bool = false) -> some View {
-        let subtitle: String
-        if curves, let rhythm {
-            if let selection, let index = series.points.firstIndex(where: { $0.id == selection }) {
-                let sample = rhythm.samples[index]
-                let intensity = (dashed ? sample.tokens : sample.keys).map { String(Int(($0 * 100).rounded())) }
-                subtitle = L10n.tr("相对强度 \(intensity ?? "—")")
-            } else {
-                subtitle = L10n.tr("参考上限 \(limit.map(Formatters.compactCount) ?? "—")")
-            }
-        } else {
-            subtitle = L10n.tr("峰值 \(peak?.formatted() ?? "—")")
-        }
-        return VStack(alignment: .leading, spacing: 5) {
+    private func barLegend(_ title: String, peak: Int?, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                if curves {
-                    Path { line in
-                        line.move(to: CGPoint(x: 1, y: 4))
-                        line.addLine(to: CGPoint(x: 17, y: 4))
-                    }
-                    .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: dashed ? [4, 4] : []))
-                    .frame(width: 18, height: 8)
-                } else {
-                    Circle().fill(color).frame(width: 8, height: 8)
-                }
+                Circle().fill(color).frame(width: 8, height: 8)
                 Text(title).font(.system(size: 12, weight: .medium))
             }
-            Text(subtitle)
+            Text(L10n.tr("峰值 \(peak?.formatted() ?? "—")"))
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 .lineLimit(1).minimumScaleFactor(0.8)
         }.frame(height: AITrendPlot.trackHeight)
+    }
+
+    private func shareAxis(_ rhythm: AIRhythm) -> some View {
+        ZStack(alignment: .topTrailing) {
+            ForEach(0..<3, id: \.self) { i in
+                let fraction = Double(i) / 2
+                Text(UsageShareFormat.percentage(rhythm.ceiling * fraction))
+                    .font(.system(size: 10).monospacedDigit()).foregroundStyle(.secondary)
+                    .frame(height: 16)
+                    .offset(y: AITrendPlot.baseline - AITrendPlot.curveHeight * fraction - 8)
+            }
+        }
+        .frame(width: 36, height: AITrendPlot.height, alignment: .topTrailing)
+        .accessibilityHidden(true)
+    }
+
+    private func rhythmLegend(_ rhythm: AIRhythm) -> some View {
+        let index = series.points.firstIndex { $0.id == selection }
+        let sample = index.map { rhythm.samples[$0] }
+        let movement = index.flatMap { rhythm.movement(at: $0) }
+        let strength = index.map { rhythm.changes[$0]?.similarity ?? 0 } ?? 1
+        return HStack(spacing: 12) {
+            traceLegend(L10n.tr("按键占比"), color: AITrendPlot.keyLine, share: sample?.keys, focus: -1)
+            traceLegend(L10n.tr("Token 占比"), color: AITrendPlot.tokenLine, share: sample?.tokens, focus: 1)
+            HStack(spacing: 5) {
+                Capsule().fill(AITrendPlot.syncTint.opacity(strength)).frame(width: 16, height: 4)
+                Text(index == nil ? L10n.tr("同步起伏") : movement?.title ?? "—")
+                    .foregroundStyle(.secondary).minimumScaleFactor(0.85)
+            }
+            .help(L10n.tr("时间轴下的色带越深，两项变化的方向和幅度越接近。"))
+            .opacity(emphasis == 0 ? 1 : 0.35)
+            Spacer(minLength: 0).overlay(alignment: .trailing) {
+                if smooth && index != nil {
+                    ViewThatFits(in: .horizontal) {
+                        Text(L10n.tr("数值为原始数据"))
+                            .font(.caption).foregroundStyle(.secondary).fixedSize()
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                }
+            }
+            Toggle(L10n.tr("平滑显示"), isOn: $smooth)
+                .toggleStyle(.switch).controlSize(.mini)
+                .font(.callout).foregroundStyle(.secondary)
+                .help(L10n.tr("只平滑连续活跃的相邻点。占比、明细和同步度始终使用原始数据。"))
+                .accessibilityIdentifier("ai-rhythm-smoothing")
+        }
+        .lineLimit(1)
+        .font(.system(size: 12, weight: .medium))
+        .frame(height: 22)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: emphasis)
+    }
+
+    private func traceLegend(_ title: String, color: Color, share: Double?, focus: CGFloat) -> some View {
+        HStack(spacing: 6) {
+            Path { line in
+                line.move(to: CGPoint(x: 1, y: 4))
+                line.addLine(to: CGPoint(x: 17, y: 4))
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round,
+                                               dash: differentiate && focus > 0 ? [5, 4] : []))
+            .frame(width: 18, height: 8)
+            Text(title).minimumScaleFactor(0.85)
+            Text(selection == nil ? "" : share.map(UsageShareFormat.percentage) ?? "—")
+                .monospacedDigit().foregroundStyle(color)
+                .frame(width: 44, alignment: .leading)
+        }
+        .frame(height: 22)
+        .contentShape(Rectangle())
+        .opacity(emphasis == -focus ? 0.38 : 1)
+        .onHover { inside in
+            if inside { emphasis = focus }
+            else if emphasis == focus { emphasis = 0 }
+        }
     }
 
     private func chart(point: AIActivitySeries.Point) -> some View {
         GeometryReader { proxy in
             let pitch = proxy.size.width / CGFloat(max(1, series.points.count))
             ZStack(alignment: .topLeading) {
-                AITrendPlot(series: series, tokenColor: barTint, now: now, rhythm: rhythm, blend: curves ? 1 : 0)
+                AITrendPlot(series: series, tokenColor: barTint, now: now, rhythm: rhythm,
+                            blend: curves ? 1 : 0, emphasis: emphasis, smoothing: smooth ? 1 : 0,
+                            differentiate: differentiate)
                     .equatable()
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: curves)
+                    .animation(smoothingAnimation, value: smooth)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: emphasis)
                     .id(plotID)
                     .transition(.opacity)
                 if let index = series.points.firstIndex(where: { $0.id == selection }) {
                     // Keep the cursor attached to the pointer, even during a fast sweep.
                     if curves, let rhythm {
-                        rhythmCursor(rhythm.samples[index])
+                        rhythmCursor(smooth ? rhythm.smoothed[index] : rhythm.samples[index], ceiling: rhythm.ceiling)
+                            .animation(smoothingAnimation, value: smooth)
                             .offset(x: (CGFloat(index) + 0.5) * pitch - 0.5)
                     } else {
                         barCursor(pitch: pitch).offset(x: CGFloat(index) * pitch)
@@ -232,15 +302,15 @@ struct AIComparisonView: View {
         .accessibilityIdentifier("ai-comparison")
     }
 
-    private func rhythmCursor(_ sample: AIRhythm.Sample) -> some View {
+    private func rhythmCursor(_ sample: AIRhythm.Sample, ceiling: Double) -> some View {
         Rectangle()
             .fill(Color.primary.opacity(pinned == nil ? 0.32 : 0.55))
             .frame(width: 1, height: AITrendPlot.baseline)
             .overlay(alignment: .top) {
-                if let value = sample.keys { marker(at: value, color: .blue, size: 10) }
+                if let value = sample.keys { marker(at: value / ceiling, color: AITrendPlot.keyLine, size: 10) }
             }
             .overlay(alignment: .top) {
-                if let value = sample.tokens { marker(at: value, color: .indigo, size: 7) }
+                if let value = sample.tokens { marker(at: value / ceiling, color: AITrendPlot.tokenLine, size: 7) }
             }
             .allowsHitTesting(false)
     }
@@ -305,8 +375,7 @@ struct AIComparisonView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if let rhythm {
-                    AIRhythmBadge(score: rhythm.score, usesFallback: rhythm.usesFallback,
-                                  smooth: series.granularity == .fiveMinutes)
+                    AIRhythmBadge(score: rhythm.score)
                         .padding(.leading, 4)
                 }
             }

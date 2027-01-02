@@ -1,19 +1,15 @@
 import SwiftUI
 
 extension AITrendPlot {
-    static func hatching(width: CGFloat, height: CGFloat) -> Path {
-        Path { stripes in
-            for x in stride(from: -height, through: width, by: 5) {
-                stripes.move(to: CGPoint(x: x, y: height))
-                stripes.addLine(to: CGPoint(x: x + height, y: 0))
-            }
-        }
-    }
+    static let keyLine = Color.blue
+    static let tokenLine = Color(red: 0.55, green: 0.34, blue: 0.95)
+    static let syncTint = Color(red: 0.05, green: 0.68, blue: 0.60)
 
     func drawCurves(_ context: inout GraphicsContext, rhythm: AIRhythm, pitch: CGFloat,
                     keyBottom: CGFloat, progress: CGFloat) {
         let bottom = Self.baseline
-        let width = CGFloat(rhythm.samples.count) * pitch
+        let samples = rhythm.interpolatedSamples(smoothing)
+        let width = CGFloat(samples.count) * pitch
         let height = Self.trackHeight - 6 + (Self.curveHeight - Self.trackHeight + 6) * progress
         for level in [CGFloat(0), 0.5, 1] {
             let y = bottom - Self.curveHeight * level
@@ -24,35 +20,53 @@ extension AITrendPlot {
                 style: StrokeStyle(lineWidth: 1, dash: level == 0 ? [] : [3, 4]))
         }
 
-        let keys = RhythmTrace(rhythm.samples.map(\.keys), pitch: pitch, bottom: keyBottom, height: height)
-        let tokens = RhythmTrace(rhythm.samples.map(\.tokens), pitch: pitch, bottom: bottom, height: height)
-        for (trace, color) in [(keys, Color.blue), (tokens, Color.indigo)] {
+        let scale = height / CGFloat(rhythm.ceiling)
+        let keys = RhythmTrace(samples.map(\.keys), pitch: pitch, bottom: keyBottom, height: scale)
+        let tokens = RhythmTrace(samples.map(\.tokens), pitch: pitch, bottom: bottom, height: scale)
+        let keyOpacity = 1 - max(0, emphasis) * 0.84
+        let tokenOpacity = 1 - max(0, -emphasis) * 0.84
+        func fill(_ trace: RhythmTrace, _ color: Color, _ opacity: CGFloat) {
             context.fill(trace.area, with: .linearGradient(
-                Gradient(colors: [color.opacity(0.19), color.opacity(0.025)]),
+                Gradient(colors: [color.opacity(0.12 * opacity), color.opacity(0.012 * opacity)]),
                 startPoint: CGPoint(x: 0, y: bottom - height), endPoint: CGPoint(x: 0, y: bottom)))
         }
-
-        // Keep adjacent, non-overlapping bursts from creating a striped
-        // patch solely because the interpolated curves cross between bins.
-        if progress > 0.5 {
-            let overlap = RhythmTrace(rhythm.samples.map { sample -> Double? in
-                guard let k = sample.keys, let t = sample.tokens else { return nil }
-                return min(k, t)
-            }, pitch: pitch, bottom: bottom, height: height)
-            var shared = context
-            shared.opacity *= 2 * progress - 1
-            shared.clip(to: overlap.area)
-            shared.clip(to: keys.area)
-            shared.clip(to: tokens.area)
-            shared.stroke(Self.hatching(width: width, height: bottom), with: .color(.indigo.opacity(0.28)), lineWidth: 1)
+        fill(keys, Self.keyLine, keyOpacity)
+        fill(tokens, Self.tokenLine, tokenOpacity)
+        // Position each mark between the two measurements it compares.
+        // Use the raw changes even while the display is being smoothed.
+        if progress > 0.5 && abs(emphasis) < 1 {
+            var strip = context
+            strip.opacity *= (2 * progress - 1) * (1 - abs(emphasis))
+            for (i, change) in rhythm.changes.enumerated() {
+                guard let change, change.similarity > 0 else { continue }
+                let rect = CGRect(x: (CGFloat(i) - 0.5) * pitch, y: bottom + 5, width: pitch, height: 4)
+                strip.fill(Path(rect), with: .color(Self.syncTint.opacity(change.similarity)))
+            }
         }
-        let weight: CGFloat = pitch < 2.4 ? 1.55 : 2
-        context.stroke(keys.line, with: .color(.blue),
-                       style: StrokeStyle(lineWidth: weight, lineCap: .round, lineJoin: .round))
-        context.stroke(tokens.line, with: .color(.indigo),
-                       style: StrokeStyle(lineWidth: weight, lineCap: .round, lineJoin: .round, dash: [5, 3]))
-        context.fill(keys.dots, with: .color(.blue))
-        context.fill(tokens.dots, with: .color(.indigo))
+        func stroke(_ trace: RhythmTrace, _ color: Color, _ opacity: CGFloat, dashed: Bool = false) {
+            let paint = GraphicsContext.Shading.color(color.opacity(opacity))
+            let weight: CGFloat = pitch < 3.5 ? 1.35 : 1.7
+            context.stroke(trace.line, with: paint, style: StrokeStyle(
+                lineWidth: weight, lineCap: .round, lineJoin: .round, dash: dashed ? [5, 4] : []))
+            context.fill(trace.dots, with: paint)
+        }
+        stroke(keys, Self.keyLine, keyOpacity)
+        stroke(tokens, Self.tokenLine, tokenOpacity, dashed: differentiate)
+    }
+}
+
+private extension AIRhythm {
+    // Only allocate intermediate samples while the smoothing switch animates.
+    func interpolatedSamples(_ amount: Double) -> [Sample] {
+        if amount <= 0 { return samples }
+        if amount >= 1 { return smoothed }
+        func blend(_ a: Double?, _ b: Double?) -> Double? {
+            guard let a, let b else { return nil }
+            return a + amount * (b - a)
+        }
+        return zip(samples, smoothed).map { a, b in
+            Sample(keys: blend(a.keys, b.keys), tokens: blend(a.tokens, b.tokens))
+        }
     }
 }
 

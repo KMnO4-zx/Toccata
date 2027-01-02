@@ -29,6 +29,23 @@ enum AITrendSpan {
     }
 }
 
+extension ActivityRange {
+    // Use the selected preset, not just the number of days. On the first
+    // Monday of a month Today, This week and This month can all span one day.
+    var rhythmGranularity: AITrendGranularity? {
+        switch self {
+        case .today, .yesterday: return .fiveMinutes
+        case .custom(let dates) where dates.start == dates.end: return .fiveMinutes
+        case .thisWeek, .lastSevenDays: return .hour
+        default: return nil
+        }
+    }
+
+    func trendSpan(for interval: DateInterval) -> AITrendSpan {
+        self == .thisWeek ? .week : AITrendSpan(interval)
+    }
+}
+
 /// Both tracks use the same local time boundaries. A tool filter narrows AI calls only.
 struct AIActivitySeries: Equatable {
     struct Point: Identifiable, Equatable {
@@ -44,6 +61,7 @@ struct AIActivitySeries: Equatable {
     let span: AITrendSpan
     let granularity: AITrendGranularity
     let points: [Point]
+    let completedCount: Int
     /// Column ranges for the local dates on the axis, including short and long DST days.
     let dayColumns: [Range<Int>]
     let byTool: [AIHarness: AIUsage]
@@ -138,6 +156,7 @@ struct AIActivitySeries: Equatable {
             columns.append(firstColumn..<list.count)
         }
         points = list
+        completedCount = list.prefix { $0.end <= now }.count
         dayColumns = columns
         byTool = tools
         byModel = models

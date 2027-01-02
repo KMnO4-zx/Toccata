@@ -193,7 +193,6 @@ private struct AIActivityContent: View {
     @State private var visibleRange: ActivityRange?
     @State private var loadingRange = false
     @State private var plotted: ChartResult?
-    @State private var history = AIRhythmHistory()
     @State private var granularities: [AITrendSpan: AITrendGranularity] = [:]
 
     private struct ChartResult: Equatable {
@@ -202,8 +201,7 @@ private struct AIActivityContent: View {
         let optionsSpan: AITrendSpan
     }
 
-    // The snapshot and its reference time are always published together. A live
-    // keystroke or a popover update does not require another month of aggregation.
+    // Publish the time axis, raw counts and rhythm from the same snapshot.
     private struct ChartRequest: Equatable {
         let interval: DateInterval
         let optionsSpan: AITrendSpan
@@ -270,17 +268,14 @@ private struct AIActivityContent: View {
             guard let request, !Task.isCancelled else { return }
             let snapshot = keyboard
             let calendar = Calendar.current
-            let next = await Task.detached(priority: .userInitiated) {
-                AIActivitySeries(interval: request.interval, now: request.now, calendar: calendar, keyboard: snapshot,
-                    captureAvailable: request.captureAvailable, summaries: request.summaries, tool: request.tool,
-                    granularity: request.granularity)
+            let result = await Task.detached(priority: .userInitiated) {
+                let series = AIActivitySeries(interval: request.interval, now: request.now, calendar: calendar,
+                    keyboard: snapshot, captureAvailable: request.captureAvailable, summaries: request.summaries,
+                    tool: request.tool, granularity: request.granularity)
+                return ChartResult(series: series, rhythm: request.showsRhythm ? AIRhythm(series: series) : nil,
+                                   optionsSpan: request.optionsSpan)
             }.value
-            guard !Task.isCancelled, next.isAuthorized(by: store.enabled) else { return }
-            let nextRhythm = request.showsRhythm
-                ? await history.rhythm(for: next, now: request.now, calendar: calendar, summaries: request.summaries)
-                : nil
-            guard !Task.isCancelled, next.isAuthorized(by: store.enabled) else { return }
-            let result = ChartResult(series: next, rhythm: nextRhythm, optionsSpan: request.optionsSpan)
+            guard !Task.isCancelled, result.series.isAuthorized(by: store.enabled) else { return }
             if plotted != result { plotted = result }
         }
         .task(id: isActive ? range : nil) {

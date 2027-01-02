@@ -7,10 +7,18 @@ struct AITrendPlot: View, Equatable, Animatable {
     let now: Date
     let rhythm: AIRhythm?
     var blend: CGFloat
+    // Negative emphasizes the keyboard, positive emphasizes tokens.
+    var emphasis: CGFloat
+    var smoothing: CGFloat
+    let differentiate: Bool
 
-    var animatableData: CGFloat {
-        get { blend }
-        set { blend = newValue }
+    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get { .init(blend, .init(emphasis, smoothing)) }
+        set {
+            blend = newValue.first
+            emphasis = newValue.second.first
+            smoothing = newValue.second.second
+        }
     }
 
     static let trackHeight: CGFloat = 72
@@ -18,7 +26,7 @@ struct AITrendPlot: View, Equatable, Animatable {
     static let tickHeight: CGFloat = 20
     static let height = 2 * (trackHeight + spacing) + tickHeight
     static let baseline = 2 * trackHeight + spacing
-    static let curveHeight = baseline - 8
+    static let curveHeight = baseline - 10
 
     var body: some View {
         Canvas { context, size in

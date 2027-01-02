@@ -3,8 +3,6 @@ import SwiftUI
 /// This score always describes the complete range, even while inspecting a point.
 struct AIRhythmBadge: View {
     let score: Int?
-    let usesFallback: Bool
-    let smooth: Bool
     @State private var presented = false
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -16,7 +14,7 @@ struct AIRhythmBadge: View {
         Button { presented.toggle() } label: {
             HStack(spacing: 5) {
                 Image(systemName: "waveform.path")
-                Text(L10n.tr("节奏重合度")).fontWeight(.medium)
+                Text(L10n.tr("节奏同步度")).fontWeight(.medium)
                 if let score {
                     Text(String(score))
                         .font(.system(size: 14, weight: .semibold).monospacedDigit())
@@ -39,28 +37,27 @@ struct AIRhythmBadge: View {
         .fixedSize()
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .help(L10n.tr("查看整个时段的重合度算法"))
+        .help(L10n.tr("查看整个时段的同步度算法"))
         .accessibilityIdentifier("ai-rhythm-score")
-        .accessibilityLabel(L10n.tr("节奏重合度"))
+        .accessibilityLabel(L10n.tr("节奏同步度"))
         .accessibilityValue(score.map { "\($0) / 100" } ?? L10n.tr("数据不足"))
         .onValueChange(of: pageActive) { if !pageActive { presented = false; hovered = false } }
         .popover(isPresented: $presented) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(L10n.tr("节奏重合度")).font(.headline)
-                Text(L10n.tr("分数越高，全机按键与总 Token 的活跃节奏越接近。它只反映所选时段的重合程度，不能衡量工作效率。"))
+                Text(L10n.tr("节奏同步度")).font(.headline)
+                Text(L10n.tr("比较相邻两格的按键占比和 Token 占比。两条线一起上升或回落时，方向占 70%，斜率相似度占 30%。"))
                 if score == nil {
-                    Text(L10n.tr("需要按键和 Token 各有至少 3 个活跃时段，并且两项数据均可用。"))
+                    Text(L10n.tr("两项各需至少 3 个有活动的完整时段，还需要至少两段可比较的变化。"))
                         .fontWeight(.medium)
                 }
                 Divider()
-                Text(L10n.tr("按键和 Token 分别以过去 28 个完整日中同粒度非零值的第 90 百分位为上限，换算为相对强度。"))
-                if usesFallback {
-                    Text(L10n.tr("缺少历史参考的曲线使用当前时段的非零数据作为参考。"))
-                }
-                if smooth {
-                    Text(L10n.tr("每 5 分钟取一次样，前后各取一格加权平滑，当前格的权重加倍。"))
-                }
-                Text(L10n.tr("逐格取两项强度的较小值与较大值，分别求和后相除，再乘以 100。共同空闲或数据缺失的时段不计分。"))
+                Text(L10n.tr("一条线变化很小时，方向的权重会逐渐降低。两条线方向相反或只有一条线变化时，这段得 0 分。"))
+                Text(L10n.tr("总分按变化幅度加权，取各段得分的均方根。只有每段的两项占比变化完全一致，才得 100 分。"))
+                Text(L10n.tr("例如，两段权重相同，一段完全同步，另一段方向相反，总分为 71。"))
+                    .foregroundStyle(.secondary)
+                Text(L10n.tr("跳过跨日、数据缺失、尚未结束或两项都持平的时段。平滑显示不影响分数。"))
+                Text(L10n.tr("同步只描述时间上的关系，无法判断按键用途或工作效率。"))
+                    .foregroundStyle(.secondary)
             }
             .font(.callout)
             .lineLimit(nil)
