@@ -80,7 +80,11 @@ Open **Time & activity → AI activity**, select the tools you want to track, an
 
 Today, Yesterday, and custom single-day ranges default to five-minute intervals, with 15-minute and hourly options. This week, the last seven days, and other two- to seven-day ranges default to hourly intervals, with three-hour and daily options. Longer periods use daily totals.
 
-Switch between lines and bars in the five-minute view for a single day or the hourly view for **This week** and **Last 7 days**. Toccata remembers the chart style. The solid blue and dashed purple lines show relative keystroke and token activity. Hatching marks their overlap. The closer **Rhythm overlap** is to 100, the more closely the two patterns match over the entire period. Click the score for the calculation and data requirements.
+Switch between lines and bars in the five-minute view for a single day or the hourly view for **This week** and **Last 7 days**. The blue and purple lines show each interval’s share of total keystrokes and tokens, respectively. Hover over a legend item to highlight its line. **Smooth lines** affects only the display. Toccata remembers both settings.
+
+**Rhythm synchrony** measures how closely the two shares rise and fall together. When both move clearly in the same direction, direction counts for 70% and slope similarity for 30%. Direction carries less weight when either change is very small. Opposite changes or movement in only one share score zero. Darker green marks below the time axis indicate stronger synchrony.
+
+The overall score is the root mean square of the step scores, with more weight given to larger changes. A score of 100 requires identical changes in both shares at every step. Click the score for an example and data requirements.
 
 The summary below the chart shows totals for the selected period. Hover to see actual keystrokes and tokens for one interval, then move the pointer away to return to the totals. Click to pin an interval and browse with the left and right arrow keys. Click the same interval again or press Esc to unpin it.
 
@@ -89,7 +93,7 @@ Total tokens include uncached input, output (including reasoning), cache reads a
 - **Token share by model** follows the selected period and tool. Identical model names are grouped together. Click a segment or name to blur it and click again to reveal it. You can blur multiple names. Toccata remembers your choices on this Mac. This only changes the display and keeps percentages and usage visible.
 - **Token share by tool** shows the distribution for the selected period in each tool’s brand color. Click to filter the chart and model shares, then click again to show all tools. The Mac-wide key count and the tool shares stay unchanged.
 
-![AI Activity shows seven days of keystroke and token intensity, their rhythm overlap score, and token shares by model and tool using sample data](images/en/ai-activity.png)
+![AI Activity shows seven days of keystroke and token shares, their rhythm synchrony score, and token shares by model and tool using sample data](images/en/ai-activity.png)
 
 Tracking is off by default. Each newly detected tool needs your approval. Session files may contain conversation text. Toccata processes them locally and stores model names, counts, timestamps, and hashes for deduplication. It saves no conversation text or credentials. Turning off a tool in **General settings** clears its statistics from Toccata and leaves the original sessions intact. [Local usage counts (Chinese)](develop.md#ai-活动) may differ from your provider’s bill.
 

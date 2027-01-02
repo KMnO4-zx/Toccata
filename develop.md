@@ -147,7 +147,7 @@ launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.toccata.core.
 
 - `todo-management.png` 展示工作台中的子任务、Markdown 详情和右侧的菜单栏小窗。
 - `keyboard-activity.png` 展示最近 7 天的应用分布、活跃时间线、键盘热力图和最近一年的活跃日历。
-- `ai-activity.png` 展示最近 7 天的按键与 Token 双曲线、节奏重合度、模型和工具占比。演示数据包含 DeepSeek Harness 和 Antigravity。
+- `ai-activity.png` 展示最近 7 天的按键与 Token 双曲线、节奏同步度、模型和工具占比。演示数据包含 DeepSeek Harness 和 Antigravity。
 - `activity-share.png` 使用应用内的分享图渲染器导出昨天的活动，按键与 Token 时间线每 15 分钟一柱。
 
 演示版本使用独立的应用标识 `com.toccata.demo`。虚构任务和按当前日期生成的键盘事件写入临时目录，导出后删除。AI 活动页和分享图共用内存中的模拟用量，数据源指向临时目录，忽略真实工具的路径配置。演示版本不启动采集服务，不读取日常任务、键盘记录或 AI 会话，也不申请输入监控或屏幕录制权限。图片由原生视图离屏导出，侧栏使用相同内容的不透明容器。正常构建不包含演示入口及示例数据。可给脚本传入其他输出目录，已有同名图片会被覆盖。
@@ -217,7 +217,15 @@ Studio 只统计有用量记录的模型调用，并在每个工具内去重。�
 
 今日、昨日和自定义单日趋势默认每 5 分钟一格，可选每 15 分钟或每小时。本周和 2 到 7 个自然日默认按小时显示，可选每 3 小时或按天。更长时段按天显示。两项指标共用时间边界，每天从本地零点重新分段。按键次数由去重后的按下事件按 5 分钟汇总，缺少该字段的旧日缓存首次读取时按日重建。AI 用量按去重后的调用时间和模型在内存中汇总到 5 分钟，切换粒度时复用当前快照。
 
-今日、昨日和自定义单日选每 5 分钟，本周和最近 7 天选每小时时，可查看双曲线和节奏重合度。两条曲线分别取本地今天之前 28 个完整日、同粒度非零值的第 90 百分位为参考上限，Token 跟随工具筛选。缺少历史非零值的那条曲线改用所选时段。每格计数除以各自上限后截到 0–1，单日再按 1∶2∶1 对相邻三格加权，缺失的相邻格不参与加权。共同空闲或任一项缺失的格子不计分。双方数据均可用的格子里，按键和 Token 在平滑前各有至少 3 个非零格才计算分数。分数为 100 × 逐格较小值之和 ÷ 逐格较大值之和，四舍五入到整数。它描述整个时段的活动重合程度，无法判断输入内容或工作效率。
+今日、昨日和自定义单日选每 5 分钟，本周和最近 7 天选每小时时，可查看双曲线和节奏同步度。两条线分别显示每格占所选时段按键总数和 Token 总量的比例，Token 跟随工具筛选。两条线共用百分比纵轴，保留原始尖峰。可选的平滑显示仅对同一天内连续非零的相邻格做 1∶2∶1 加权，缺少的邻格权重留给当前格。图例数值、下方明细、同步色带和分数始终取自原始数据。
+
+计分只使用两项数据均可用、已结束的时间格。每格需要在同一天内至少有一个符合条件的相邻格。孤立点仍显示在图上，不参与计分或计算计分所用的总量。按键和 Token 各至少有 3 个非零格，且有至少两段可比较的变化时才给出分数。
+
+- 设 `a`、`b` 为相邻两格的按键和 Token 计数差，分别除以各自在可用完整格内的总量。跨日、缺失和双方都持平的段跳过。
+- 反向或只有一项变化时，单段同步度为 0。两项同向且变化明显时，方向占 70%，斜率相似度 `s = 2ab / (a² + b²)` 占 30%。例如同向变化且斜率相差 2 倍时，单段得 94 分。
+- 分别取两项非零变化绝对值的第 90 百分位，乘以 0.1，得到各自的阈值 `A` 和 `B`。对同向变化，方向权重为 `w = 0.7 × min(1, |a| / A, |b| / B)`，单段同步度为 `w + (1 − w) × s`。一项变化微弱时，方向权重逐渐降低。
+- 时间轴下的色带按单段同步度着色。单段同步度达到 0.6 时标为同步上升或下降，相邻两段都达到阈值且一起转向时，转折点标为同步波峰或波谷。
+- 每段按 `max(|a|, |b|)` 加权，权重上限取这些非零幅度的第 90 百分位。设权重为 `q`、单段同步度为 `r`，总分取加权均方根 `100 × √(Σ(q × r²) / Σq)`，四舍五入到整数。反向和单边变化的权重也计入分母。只有每段的 `a = b` 才给满分，其余最高 99 分。该指标只描述时间上的同步程度，无法判断输入内容或工作效率。
 
 模型占比以当前筛选后的总 Token 为分母，跨工具合并完全同名的模型。缺失或无效的模型标识归入“未标明模型”。升级后首次刷新会重新读取已授权的旧缓存对应的源文件，期间仍可查看已缓存的用量。点击色块或图例可切换单个模型名的模糊状态。本机偏好设置只记录选中名称的散列。此操作仅遮挡界面文字，统计缓存仍保留模型名。
 
@@ -309,7 +317,7 @@ Fn（键码 `63`）的实际按住区间单独合并、裁剪和汇总，**不�
 | 键盘与应用、活跃时间线与日历 | `ActivityView.swift`、`AppUsageDistributionView.swift`、`ActivityTimelineView.swift`、`CalendarHeatmapView.swift` |
 | AI 活动授权、本机用量读取与缓存 | `AIConsentView.swift`、`AIActivityStore.swift`、`AIUsageIndex.swift`、`AIMessageReader.swift`、`AICodexReader.swift`、`AIOpenCodeReader.swift`、`AIKimiReader.swift`、`AIZCodeReader.swift`、`AIHarnessFiles.swift`、`AIDeepSeekReader.swift`、`AIZstdReader.swift`、`AIAntigravityReader.swift` |
 | AI 活动趋势、总 Token、模型与工具占比 | `AIUsage.swift`、`AIActivitySeries.swift`、`AIActivityView.swift`、`AIComparisonView.swift`、`AITrendPlot.swift`、`AIModelDistributionView.swift`、`AIToolDistributionView.swift` |
-| 节奏重合度、历史参考和双曲线 | `AIRhythm.swift`、`AIRhythmHistory.swift`、`AIRhythmBadge.swift`、`AIRhythmPlot.swift` |
+| 节奏同步度和双曲线 | `AIRhythm.swift`、`AIRhythmBadge.swift`、`AIRhythmPlot.swift` |
 | 键盘热力图与实时反馈 | `KeyboardLayout.swift`、`KeyboardHeatmapView.swift`、`LiveKeyboardHeatmapView.swift`、`LiveKeyboardFeedback.swift` |
 | 分享图片 | `ActivityShareSnapshot.swift`、`ActivityShareCard.swift`、`ActivityShareApplications.swift`、`ActivitySharePopover.swift` |
 | 语言、外观与动画 | `LanguageSettings.swift`、`AppearanceSettings.swift`、`WorkspaceMotion.swift` |
